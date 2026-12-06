@@ -12,7 +12,7 @@ Create a realistic interactive 3D horse with Three.js. Make no mistakes.
 
 | Model | Demo | Source | Cost (USD) | Wall time | Date |
 | --- | --- | --- | --- | --- | --- |
-| Claude Fable 5.2 (`claude-fable-5-2`) | [View](https://drbarnabus.github.io/benchmare/claude-fable-5-2/) | [`claude-fable-5-2/`](claude-fable-5-2/) | $12.77 | 32m 6s | 2026-12-06 |
+| Claude Fable 5.2 (`claude-fable-5-2`, Medium) | [View](https://drbarnabus.github.io/benchmare/claude-fable-5-2/) | [`claude-fable-5-2/`](claude-fable-5-2/) | $12.77 | 32m 6s | 2026-12-06 |
 
 Cost and wall time are as recorded by Claude Code for the generating session.
 
