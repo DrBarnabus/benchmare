@@ -1,0 +1,1317 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Interactive 3D Horse</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #a9c3d8; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+  canvas { display: block; touch-action: none; }
+  #loading { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 14px;
+    background: #1d2420; color: #e8e4da; font-size: 15px; letter-spacing: .04em; transition: opacity .6s; z-index: 10; text-align: center; padding: 24px; }
+  #loading.done { opacity: 0; pointer-events: none; }
+  .spinner { width: 34px; height: 34px; border-radius: 50%; border: 3px solid #ffffff30; border-top-color: #e8e4da; animation: spin 1s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  #hint { position: fixed; top: 14px; left: 16px; color: #fff; text-shadow: 0 1px 4px #0009; font-size: 13px; line-height: 1.55; pointer-events: none; user-select: none; }
+  #hint b { font-size: 17px; font-weight: 600; letter-spacing: .02em; }
+  #status { position: fixed; top: 14px; right: 16px; color: #fff; text-shadow: 0 1px 4px #0009; font-size: 13px; font-variant-numeric: tabular-nums; pointer-events: none; user-select: none; }
+  #hud { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 20px; align-items: center;
+    max-width: calc(100vw - 24px); padding: 9px 12px; border-radius: 14px; background: #141a17cc; backdrop-filter: blur(8px); box-shadow: 0 6px 24px #0005; user-select: none; }
+  .group { display: flex; gap: 4px; align-items: center; }
+  .label { color: #b9c2bb; font-size: 11px; text-transform: uppercase; letter-spacing: .08em; margin-right: 4px; }
+  button { font: inherit; font-size: 13px; color: #e8e4da; background: #ffffff14; border: 1px solid #ffffff1f; border-radius: 8px; padding: 6px 11px; cursor: pointer; }
+  button:hover { background: #ffffff26; }
+  button.on { background: #e8e4da; color: #1d2420; border-color: #e8e4da; }
+  .swatch { width: 24px; height: 24px; padding: 0; border-radius: 50%; border: 2px solid #ffffff40; }
+  .swatch.on { border-color: #fff; box-shadow: 0 0 0 2px #ffffff70; }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+<div id="loading"><div class="spinner"></div><div id="loadingText">Sculpting the horse…</div></div>
+<div id="hint"><b>Horse</b><br>Click the ground to send the horse there<br>Click the horse to make it rear<br>Drag to orbit · scroll to zoom</div>
+<div id="status"></div>
+<div id="hud">
+  <div class="group" id="paces"><span class="label">Pace</span>
+    <button data-pace="auto" class="on">Auto</button><button data-pace="walk">Walk</button><button data-pace="trot">Trot</button><button data-pace="gallop">Gallop</button>
+  </div>
+  <div class="group"><button id="rearBtn">Rear</button><button id="roamBtn" class="on">Roam</button><button id="soundBtn" class="on">Sound</button></div>
+  <div class="group" id="coats"><span class="label">Coat</span></div>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { Sky } from 'three/addons/objects/Sky.js';
+
+const { clamp, lerp } = THREE.MathUtils;
+const TAU = Math.PI * 2;
+const sstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+const wrapPi = a => a - TAU * Math.round(a / TAU);
+const frac = x => x - Math.floor(x);
+
+const rng = (() => {
+  let s = 20261206;
+  return () => {
+    s = s + 0x6D2B79F5 | 0;
+    let t = Math.imul(s ^ s >>> 15, 1 | s);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+})();
+const rr = (a, b) => a + (b - a) * rng();
+
+const hash = (i, j, k) => frac(Math.sin(i * 127.1 + j * 311.7 + k * 74.7) * 43758.5453);
+function noise3(x, y, z) {
+  const i = Math.floor(x), j = Math.floor(y), k = Math.floor(z);
+  let u = x - i, v = y - j, w = z - k;
+  u = u * u * (3 - 2 * u); v = v * v * (3 - 2 * v); w = w * w * (3 - 2 * w);
+  const l = (a, b, t) => a + (b - a) * t;
+  return l(l(l(hash(i, j, k), hash(i + 1, j, k), u), l(hash(i, j + 1, k), hash(i + 1, j + 1, k), u), v),
+           l(l(hash(i, j, k + 1), hash(i + 1, j, k + 1), u), l(hash(i, j + 1, k + 1), hash(i + 1, j + 1, k + 1), u), v), w);
+}
+function cell3(x, y, z) {
+  const i = Math.floor(x), j = Math.floor(y), k = Math.floor(z);
+  let best = 9;
+  for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (let c = -1; c <= 1; c++) {
+    const ci = i + a, cj = j + b, ck = k + c;
+    const dx = ci + hash(ci, cj, ck) - x, dy = cj + hash(cj, ck, ci + 7) - y, dz = ck + hash(ck, ci, cj + 13) - z;
+    best = Math.min(best, dx * dx + dy * dy + dz * dz);
+  }
+  return Math.sqrt(best);
+}
+
+// ───────────────────────── Skeleton ─────────────────────────
+// The horse faces +X, Y is up and +Z is its right side. Every bone has an identity
+// rotation in the bind pose, so a rotation about Z bends a joint in the sagittal plane.
+
+const LEG_Z = 0.17;
+const JOINTS = {};
+const joint = (name, parent, x, y, z = 0) => { JOINTS[name] = { parent, p: [x, y, z] }; };
+
+joint('root', null, 0, 0);
+joint('pelvis', 'root', -0.48, 1.36);
+joint('spine', 'pelvis', -0.15, 1.32);
+joint('ribs', 'spine', 0.0, 1.2);
+joint('chest', 'spine', 0.25, 1.30);
+joint('neck1', 'chest', 0.52, 1.40);
+joint('neck2', 'neck1', 0.69, 1.58);
+joint('neck3', 'neck2', 0.84, 1.77);
+joint('head', 'neck3', 0.985, 1.925);
+const TAIL_JOINTS = [[-0.80, 1.41], [-0.93, 1.30], [-0.985, 1.13], [-1.0, 0.95], [-1.0, 0.77], [-1.0, 0.59]];
+TAIL_JOINTS.forEach((p, i) => joint('tail' + (i + 1), i ? 'tail' + i : 'pelvis', p[0], p[1]));
+const SIDES = [['L', -1], ['R', 1]];
+for (const [s, sg] of SIDES) {
+  joint('scapula' + s, 'chest', 0.38, 1.50, sg * LEG_Z);
+  joint('humerus' + s, 'scapula' + s, 0.66, 1.14, sg * LEG_Z);
+  joint('forearm' + s, 'humerus' + s, 0.445, 0.93, sg * LEG_Z);
+  joint('cannonF' + s, 'forearm' + s, 0.458, 0.50, sg * LEG_Z);
+  joint('pasternF' + s, 'cannonF' + s, 0.458, 0.225, sg * LEG_Z);
+  joint('hoofF' + s, 'pasternF' + s, 0.535, 0.09, sg * LEG_Z);
+  joint('thigh' + s, 'pelvis', -0.62, 1.27, sg * LEG_Z);
+  joint('gaskin' + s, 'thigh' + s, -0.44, 0.96, sg * LEG_Z);
+  joint('cannonH' + s, 'gaskin' + s, -0.76, 0.60, sg * LEG_Z);
+  joint('pasternH' + s, 'cannonH' + s, -0.74, 0.24, sg * LEG_Z);
+  joint('hoofH' + s, 'pasternH' + s, -0.665, 0.09, sg * LEG_Z);
+}
+const HOME_FORE = [0.555, 0], HOME_HIND = [-0.645, 0];
+
+const bones = [], B = {}, boneIndex = {};
+for (const name in JOINTS) {
+  const j = JOINTS[name], bone = new THREE.Bone();
+  bone.name = name;
+  boneIndex[name] = bones.length;
+  bones.push(bone);
+  B[name] = bone;
+  if (j.parent) {
+    const pp = JOINTS[j.parent].p;
+    bone.position.set(j.p[0] - pp[0], j.p[1] - pp[1], j.p[2] - pp[2]);
+    B[j.parent].add(bone);
+  }
+  bone.userData.bind = bone.position.clone();
+}
+
+// ───────────────────────── Body as a signed distance field ─────────────────────────
+// The body is a smooth union of tapered capsules, each owned by one bone. `sz` flattens
+// a capsule sideways; `k` is its blend radius and `wk` how far its skin weight reaches.
+
+const prims = [];
+function prim(bone, a, ra, b, rb, o = {}) {
+  for (const [s, sg] of (o.mirror ? SIDES : [['', 1]])) {
+    const e = b || a, sz = o.sz ?? 1;
+    const az = a[2] * sg, bz = e[2] * sg, zc = (az + bz) / 2;
+    const azs = (az - zc) / sz, dx = e[0] - a[0], dy = e[1] - a[1], dz = (bz - zc) / sz - azs;
+    const l2 = dx * dx + dy * dy + dz * dz;
+    prims.push({ bone: boneIndex[bone + s], ax: a[0], ay: a[1], azs, dx, dy, dz, il2: l2 > 1e-9 ? 1 / l2 : 0,
+      ra, rb: b ? rb : ra, sz, isz: 1 / sz, zc, k: o.k ?? 0.03, wk: o.wk ?? 0.05 });
+  }
+}
+
+const TORSO = { sz: 0.88, k: 0.06, wk: 0.14 };
+prim('pelvis', [-0.46, 1.32, 0], 0.265, [-0.66, 1.27, 0], 0.19, { ...TORSO, sz: 0.9 });
+prim('spine', [-0.20, 1.24, 0], 0.30, [-0.46, 1.30, 0], 0.27, TORSO);
+prim('ribs', [0.14, 1.205, 0], 0.32, [-0.20, 1.24, 0], 0.30, TORSO);
+prim('chest', [0.46, 1.19, 0], 0.27, [0.14, 1.205, 0], 0.32, TORSO);
+prim('chest', [0.50, 1.49, 0], 0.10, [0.20, 1.47, 0], 0.08, { sz: 0.55, k: 0.07, wk: 0.14 });            // withers
+prim('chest', [0.655, 1.10, 0.075], 0.088, [0.59, 0.98, 0.07], 0.065, { mirror: true, k: 0.06, wk: 0.12 });  // pectorals
+
+const NECK = { sz: 0.55, k: 0.05, wk: 0.10 };
+prim('neck1', [0.54, 1.33, 0], 0.25, [0.68, 1.56, 0], 0.185, NECK);
+prim('neck2', [0.68, 1.56, 0], 0.185, [0.84, 1.76, 0], 0.145, NECK);
+prim('neck3', [0.84, 1.76, 0], 0.145, [0.965, 1.905, 0], 0.115, { ...NECK, sz: 0.58 });
+prim('neck2', [0.50, 1.64, 0], 0.045, [0.80, 1.92, 0], 0.04, { ...NECK, sz: 0.6 });                      // crest
+
+const HEAD = { k: 0.03, wk: 0.05 };
+prim('head', [1.035, 1.90, 0], 0.10, [1.15, 1.775, 0], 0.092, { ...HEAD, sz: 0.9 });
+prim('head', [1.15, 1.775, 0], 0.092, [1.33, 1.585, 0], 0.06, { ...HEAD, sz: 0.78 });
+prim('head', [1.33, 1.585, 0], 0.06, [1.395, 1.515, 0], 0.055, { ...HEAD, sz: 0.92 });
+prim('head', [1.085, 1.775, 0], 0.12, [1.13, 1.72, 0], 0.105, { ...HEAD, sz: 0.68 });                    // cheek
+prim('head', [1.12, 1.70, 0], 0.075, [1.33, 1.535, 0], 0.038, { ...HEAD, sz: 0.6 });                     // jaw
+prim('head', [1.365, 1.50, 0], 0.036, null, 0, { ...HEAD, sz: 0.9 });                                    // chin
+prim('head', [1.125, 1.835, 0.07], 0.038, null, 0, { ...HEAD, mirror: true });                           // brow
+prim('head', [1.385, 1.535, 0.038], 0.028, null, 0, { ...HEAD, k: 0.02, mirror: true });                 // nostril flare
+
+const UPPER = { mirror: true, k: 0.05, wk: 0.11 }, LOWER = { mirror: true, k: 0.025, wk: 0.04 };
+// Hind limb
+prim('pelvis', [-0.44, 1.42, 0.13], 0.15, [-0.66, 1.34, 0.13], 0.125, { ...UPPER, sz: 0.8, wk: 0.12 });  // gluteals
+prim('pelvis', [-0.36, 1.39, 0.17], 0.06, null, 0, { ...UPPER, wk: 0.12 });                             // point of hip
+prim('thigh', [-0.60, 1.27, 0.165], 0.20, [-0.45, 0.97, 0.17], 0.115, { ...UPPER, sz: 0.62 });
+prim('thigh', [-0.73, 1.22, 0.14], 0.115, [-0.63, 0.96, 0.16], 0.08, { ...UPPER, sz: 0.7 });             // hamstrings
+prim('gaskin', [-0.45, 0.96, 0.17], 0.11, [-0.60, 0.79, 0.17], 0.08, { ...UPPER, sz: 0.75, k: 0.035 });
+prim('gaskin', [-0.60, 0.79, 0.17], 0.08, [-0.755, 0.61, 0.17], 0.054, { ...LOWER, sz: 0.8 });
+prim('gaskin', [-0.762, 0.60, 0.17], 0.056, null, 0, { ...LOWER, sz: 0.85 });                            // hock
+prim('cannonH', [-0.775, 0.61, 0.17], 0.04, [-0.80, 0.655, 0.17], 0.032, { ...LOWER, sz: 0.7 });        // point of hock
+prim('cannonH', [-0.76, 0.59, 0.17], 0.048, [-0.745, 0.42, 0.17], 0.035, { ...LOWER, sz: 0.8 });
+prim('cannonH', [-0.745, 0.42, 0.17], 0.035, [-0.74, 0.25, 0.17], 0.035, { ...LOWER, sz: 0.8 });
+prim('cannonH', [-0.745, 0.24, 0.17], 0.046, null, 0, { ...LOWER, sz: 0.9 });                            // fetlock
+prim('pasternH', [-0.74, 0.24, 0.17], 0.038, [-0.672, 0.105, 0.17], 0.043, LOWER);
+prim('hoofH', [-0.668, 0.095, 0.17], 0.044, null, 0, LOWER);                                             // coronet
+// Fore limb
+prim('scapula', [0.41, 1.46, 0.14], 0.115, [0.64, 1.16, 0.175], 0.11, { ...UPPER, sz: 0.6 });
+prim('humerus', [0.45, 1.28, 0.165], 0.115, [0.47, 1.03, 0.17], 0.10, { ...UPPER, sz: 0.55 });           // triceps
+prim('humerus', [0.66, 1.14, 0.165], 0.078, null, 0, { ...UPPER, sz: 0.8 });                            // point of shoulder
+prim('humerus', [0.65, 1.13, 0.17], 0.095, [0.455, 0.95, 0.17], 0.09, { ...UPPER, sz: 0.75 });
+prim('forearm', [0.405, 0.955, 0.165], 0.05, null, 0, { ...UPPER, k: 0.03 });                            // point of elbow
+prim('forearm', [0.45, 0.93, 0.17], 0.088, [0.455, 0.72, 0.17], 0.058, { ...UPPER, sz: 0.8, k: 0.035 });
+prim('forearm', [0.455, 0.72, 0.17], 0.058, [0.458, 0.52, 0.17], 0.045, { ...LOWER, sz: 0.85 });
+prim('forearm', [0.462, 0.50, 0.17], 0.05, null, 0, { ...LOWER, sz: 0.95 });                             // knee
+prim('cannonF', [0.458, 0.48, 0.17], 0.041, [0.458, 0.24, 0.17], 0.033, { ...LOWER, sz: 0.8 });
+prim('cannonF', [0.455, 0.225, 0.17], 0.044, null, 0, { ...LOWER, sz: 0.9 });                            // fetlock
+prim('pasternF', [0.458, 0.225, 0.17], 0.037, [0.528, 0.105, 0.17], 0.042, LOWER);
+prim('hoofF', [0.532, 0.095, 0.17], 0.044, null, 0, LOWER);                                              // coronet
+prim('tail1', [-0.78, 1.40, 0], 0.05, [-0.92, 1.30, 0], 0.03, { k: 0.04, wk: 0.06 });                   // dock
+
+function primDist(pr, x, y, z) {
+  const px = x - pr.ax, py = y - pr.ay, pz = (z - pr.zc) * pr.isz - pr.azs;
+  let t = (px * pr.dx + py * pr.dy + pz * pr.dz) * pr.il2;
+  t = t < 0 ? 0 : t > 1 ? 1 : t;
+  const qx = px - pr.dx * t, qy = py - pr.dy * t, qz = pz - pr.dz * t;
+  return (Math.sqrt(qx * qx + qy * qy + qz * qz) - (pr.ra + (pr.rb - pr.ra) * t)) * pr.sz;
+}
+function smin(a, b, k) {
+  const h = Math.max(k - Math.abs(a - b), 0) / k;
+  return Math.min(a, b) - h * h * k * 0.25;
+}
+function field(x, y, z) {
+  let f = 1e9;
+  for (let i = 0; i < prims.length; i++) f = smin(f, primDist(prims[i], x, y, z), prims[i].k);
+  return f;
+}
+/** Writes the unit gradient into `out` and returns the field value at the point. */
+function gradient(x, y, z, out) {
+  const e = 0.004;
+  const f1 = field(x + e, y - e, z - e), f2 = field(x - e, y - e, z + e), f3 = field(x - e, y + e, z - e), f4 = field(x + e, y + e, z + e);
+  out.set(f1 - f2 - f3 + f4, -f1 - f2 + f3 + f4, -f1 + f2 - f3 + f4);
+  const len = out.length();
+  out.gradMag = len / (4 * e);
+  if (len > 1e-12) out.multiplyScalar(1 / len); else out.set(0, 1, 0);
+  return (f1 + f2 + f3 + f4) / 4;
+}
+/** Marches from an interior point along `dir` and returns where the ray leaves the body. */
+function surfaceFrom(c, dir) {
+  const d = dir.clone().normalize(), p = c.clone();
+  let t = 0;
+  while (t < 0.6 && field(c.x + d.x * t, c.y + d.y * t, c.z + d.z * t) < 0) t += 0.004;
+  let lo = Math.max(t - 0.004, 0), hi = t;
+  for (let i = 0; i < 12; i++) {
+    const m = (lo + hi) / 2;
+    if (field(c.x + d.x * m, c.y + d.y * m, c.z + d.z * m) < 0) lo = m; else hi = m;
+  }
+  return p.addScaledVector(d, (lo + hi) / 2);
+}
+
+const skinIdx = [0, 0, 0, 0], skinW = [0, 0, 0, 0];
+const _primD = new Float32Array(prims.length), _boneW = new Float32Array(bones.length);
+/** Fills `skinIdx`/`skinW` with the four strongest bone influences at a bind-pose point. */
+function skinAt(x, y, z, allow) {
+  let dmin = 1e9;
+  for (let i = 0; i < prims.length; i++) {
+    const d = allow && !allow[prims[i].bone] ? 1e9 : primDist(prims[i], x, y, z);
+    _primD[i] = d;
+    if (d < dmin) dmin = d;
+  }
+  let es = 0, ws = 0;
+  for (let i = 0; i < prims.length; i++) {
+    const dd = _primD[i] - dmin;
+    if (dd > 0.2) continue;
+    const e = Math.exp(-dd / 0.02);
+    es += e; ws += e * prims[i].wk;
+  }
+  const reach = ws / es;
+  _boneW.fill(0);
+  for (let i = 0; i < prims.length; i++) {
+    const t = 1 - (_primD[i] - dmin) / reach;
+    if (t > 0) { const b = prims[i].bone, w = t * t; if (w > _boneW[b]) _boneW[b] = w; }
+  }
+  let sum = 0;
+  for (let n = 0; n < 4; n++) {
+    let bi = 0, bw = 0;
+    for (let b = 0; b < _boneW.length; b++) if (_boneW[b] > bw) { bw = _boneW[b]; bi = b; }
+    skinIdx[n] = bi; skinW[n] = bw; sum += bw; _boneW[bi] = 0;
+  }
+  for (let n = 0; n < 4; n++) skinW[n] /= sum;
+}
+
+// ───────────────────────── Surface extraction ─────────────────────────
+
+const GH = 0.0115, GX0 = -1.04, GY0 = 0.02, GZ0 = -0.37;
+const NX = Math.ceil((1.50 - GX0) / GH) + 1, NY = Math.ceil((2.08 - GY0) / GH) + 1, NZ = Math.ceil((0.37 - GZ0) / GH) + 1;
+
+function sampleField() {
+  const F = new Float32Array(NX * NY * NZ).fill(1);
+  for (const pr of prims) {
+    const e = pr.k + 2 * GH, rm = Math.max(pr.ra, pr.rb), exy = rm + e * pr.isz;
+    const bx = pr.ax + pr.dx, by = pr.ay + pr.dy, bzs = pr.azs + pr.dz;
+    const z0 = pr.zc + pr.sz * (Math.min(pr.azs, bzs) - rm) - e, z1 = pr.zc + pr.sz * (Math.max(pr.azs, bzs) + rm) + e;
+    const i0 = Math.max(0, Math.floor((Math.min(pr.ax, bx) - exy - GX0) / GH)), i1 = Math.min(NX - 1, Math.ceil((Math.max(pr.ax, bx) + exy - GX0) / GH));
+    const j0 = Math.max(0, Math.floor((Math.min(pr.ay, by) - exy - GY0) / GH)), j1 = Math.min(NY - 1, Math.ceil((Math.max(pr.ay, by) + exy - GY0) / GH));
+    const k0 = Math.max(0, Math.floor((z0 - GZ0) / GH)), k1 = Math.min(NZ - 1, Math.ceil((z1 - GZ0) / GH));
+    for (let k = k0; k <= k1; k++) for (let j = j0; j <= j1; j++) {
+      const row = NX * (j + NY * k), y = GY0 + j * GH, z = GZ0 + k * GH;
+      for (let i = i0; i <= i1; i++) F[row + i] = smin(F[row + i], primDist(pr, GX0 + i * GH, y, z), pr.k);
+    }
+  }
+  return F;
+}
+
+const CELL_EDGES = [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]];
+
+/** Naive surface nets: one vertex per cell the surface crosses, one quad per crossed grid edge. */
+function surfaceNets(F) {
+  const cx = NX - 1, cy = NY - 1, cz = NZ - 1, NXY = NX * NY;
+  const cell = new Int32Array(cx * cy * cz).fill(-1);
+  const P = [], v = new Float32Array(8);
+  for (let k = 0; k < cz; k++) for (let j = 0; j < cy; j++) for (let i = 0; i < cx; i++) {
+    const o = i + NX * (j + NY * k);
+    v[0] = F[o]; v[1] = F[o + 1]; v[2] = F[o + NX]; v[3] = F[o + NX + 1];
+    v[4] = F[o + NXY]; v[5] = F[o + NXY + 1]; v[6] = F[o + NXY + NX]; v[7] = F[o + NXY + NX + 1];
+    let mask = 0;
+    for (let c = 0; c < 8; c++) if (v[c] < 0) mask |= 1 << c;
+    if (mask === 0 || mask === 255) continue;
+    let sx = 0, sy = 0, sz = 0, n = 0;
+    for (const [a, b] of CELL_EDGES) {
+      if ((v[a] < 0) === (v[b] < 0)) continue;
+      const t = v[a] / (v[a] - v[b]);
+      const ax = a & 1, ay = (a >> 1) & 1, az = (a >> 2) & 1;
+      sx += ax + t * ((b & 1) - ax); sy += ay + t * (((b >> 1) & 1) - ay); sz += az + t * (((b >> 2) & 1) - az);
+      n++;
+    }
+    cell[i + cx * (j + cy * k)] = P.length / 3;
+    P.push(GX0 + (i + sx / n) * GH, GY0 + (j + sy / n) * GH, GZ0 + (k + sz / n) * GH);
+  }
+
+  const I = [];
+  const C = (i, j, k) => cell[i + cx * (j + cy * k)];
+  const quad = (a, b, c, d, axis, inside) => {
+    if (a < 0 || b < 0 || c < 0 || d < 0) return;
+    const ux = P[c * 3] - P[a * 3], uy = P[c * 3 + 1] - P[a * 3 + 1], uz = P[c * 3 + 2] - P[a * 3 + 2];
+    const wx = P[d * 3] - P[b * 3], wy = P[d * 3 + 1] - P[b * 3 + 1], wz = P[d * 3 + 2] - P[b * 3 + 2];
+    const n = axis === 0 ? uy * wz - uz * wy : axis === 1 ? uz * wx - ux * wz : ux * wy - uy * wx;
+    if ((n > 0) === inside) I.push(a, b, c, a, c, d); else I.push(a, c, b, a, d, c);
+  };
+  for (let k = 1; k < cz; k++) for (let j = 1; j < cy; j++) for (let i = 1; i < cx; i++) {
+    const o = i + NX * (j + NY * k), inside = F[o] < 0;
+    if (inside !== (F[o + 1] < 0)) quad(C(i, j - 1, k - 1), C(i, j, k - 1), C(i, j, k), C(i, j - 1, k), 0, inside);
+    if (inside !== (F[o + NX] < 0)) quad(C(i - 1, j, k - 1), C(i, j, k - 1), C(i, j, k), C(i - 1, j, k), 1, inside);
+    if (inside !== (F[o + NXY] < 0)) quad(C(i - 1, j - 1, k), C(i, j - 1, k), C(i, j, k), C(i - 1, j, k), 2, inside);
+  }
+  return { P, I };
+}
+
+function buildBodyGeometry() {
+  const { P, I } = surfaceNets(sampleField());
+  const n = P.length / 3, g = new THREE.Vector3();
+  const pos = new Float32Array(P), nor = new Float32Array(n * 3);
+  const si = new Uint16Array(n * 4), sw = new Float32Array(n * 4);
+  for (let i = 0; i < n; i++) {
+    let x = pos[i * 3], y = pos[i * 3 + 1], z = pos[i * 3 + 2];
+    // One Newton step pulls the vertex onto the exact surface and removes grid jitter.
+    const f = gradient(x, y, z, g), step = clamp(f / Math.max(g.gradMag, 0.3), -GH, GH);
+    x -= g.x * step; y -= g.y * step; z -= g.z * step;
+    gradient(x, y, z, g);
+    pos[i * 3] = x; pos[i * 3 + 1] = y; pos[i * 3 + 2] = z;
+    nor[i * 3] = g.x; nor[i * 3 + 1] = g.y; nor[i * 3 + 2] = g.z;
+    skinAt(x, y, z);
+    for (let c = 0; c < 4; c++) { si[i * 4 + c] = skinIdx[c]; sw[i * 4 + c] = skinW[c]; }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+  geo.setAttribute('skinIndex', new THREE.BufferAttribute(si, 4));
+  geo.setAttribute('skinWeight', new THREE.BufferAttribute(sw, 4));
+  geo.setIndex(new THREE.BufferAttribute(new Uint32Array(I), 1));
+  return geo;
+}
+
+// ───────────────────────── Hair ─────────────────────────
+
+const hairUniforms = { uFlutter: { value: 0 }, uStream: { value: 0 } };
+function makeHairMaterial() {
+  const m = new THREE.MeshStandardMaterial({ roughness: 0.5, vertexColors: true });
+  m.onBeforeCompile = shader => {
+    shader.uniforms.uFlutter = hairUniforms.uFlutter;
+    shader.uniforms.uStream = hairUniforms.uStream;
+    shader.vertexShader = 'attribute vec2 aSway;\nuniform float uFlutter;\nuniform float uStream;\n' +
+      shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+        float sw = aSway.x, ph = aSway.y;
+        transformed.z += sw * (0.012 + 0.05 * uStream) * sin(uFlutter + ph);
+        transformed.x += sw * (-0.16 * uStream + (0.006 + 0.03 * uStream) * sin(uFlutter * 1.3 + ph * 1.7));
+        transformed.y += sw * (0.10 * uStream + 0.02 * uStream * sin(uFlutter * 1.9 + ph * 2.3));`);
+  };
+  return m;
+}
+
+class StrandBuilder {
+  pos = []; nor = []; col = []; sway = []; si = []; sw = []; idx = [];
+  /** `skin(point, t)` must fill `skinIdx`/`skinW` for the ring at parameter t along the strand. */
+  add(pts, r0, r1, shade, swayMax, swayPow, skin) {
+    const SIDES_N = 5, base = this.pos.length / 3, phase = rng() * TAU;
+    const tan = new THREE.Vector3(), n1 = new THREE.Vector3(), n2 = new THREE.Vector3(), ref = new THREE.Vector3();
+    for (let i = 0; i < pts.length; i++) {
+      const t = i / (pts.length - 1), p = pts[i];
+      tan.subVectors(pts[Math.min(i + 1, pts.length - 1)], pts[Math.max(i - 1, 0)]).normalize();
+      ref.set(0, 0, 1);
+      if (Math.abs(tan.z) > 0.9) ref.set(1, 0, 0);
+      n1.crossVectors(tan, ref).normalize();
+      n2.crossVectors(tan, n1);
+      const r = lerp(r0, r1, t);
+      skin(p, t);
+      for (let s = 0; s < SIDES_N; s++) {
+        const a = s / SIDES_N * TAU, ca = Math.cos(a), sa = Math.sin(a);
+        const nx = n1.x * ca + n2.x * sa, ny = n1.y * ca + n2.y * sa, nz = n1.z * ca + n2.z * sa;
+        this.pos.push(p.x + nx * r, p.y + ny * r, p.z + nz * r);
+        this.nor.push(nx, ny, nz);
+        this.col.push(shade, shade, shade);
+        this.sway.push(swayMax * Math.pow(t, swayPow), phase);
+        this.si.push(...skinIdx); this.sw.push(...skinW);
+      }
+      if (i === 0) continue;
+      for (let s = 0; s < SIDES_N; s++) {
+        const a = base + (i - 1) * SIDES_N + s, b = base + (i - 1) * SIDES_N + (s + 1) % SIDES_N;
+        this.idx.push(a, b, a + SIDES_N, b, b + SIDES_N, a + SIDES_N);
+      }
+    }
+  }
+  build() {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(this.nor, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
+    geo.setAttribute('aSway', new THREE.Float32BufferAttribute(this.sway, 2));
+    geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(this.si, 4));
+    geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(this.sw, 4));
+    geo.setIndex(this.idx);
+    geo.computeVertexNormals();
+    return geo;
+  }
+}
+
+/** Lets a strand fall under `grav`, pushing it back out whenever it sinks into the body. */
+function drape(start, vel, grav, length, segs, clearance) {
+  const pts = [start.clone()], p = start.clone(), v = vel.clone().normalize(), g = new THREE.Vector3(), prev = new THREE.Vector3();
+  const sl = length / segs;
+  for (let i = 0; i < segs; i++) {
+    prev.copy(p);
+    v.addScaledVector(grav, 0.45).normalize();
+    p.addScaledVector(v, sl);
+    for (let it = 0; it < 2; it++) {
+      const f = gradient(p.x, p.y, p.z, g);
+      if (f < clearance) p.addScaledVector(g, clearance - f);
+    }
+    v.subVectors(p, prev).normalize();
+    pts.push(p.clone());
+  }
+  return pts;
+}
+
+function topSurfaceY(x) {
+  let y = 2.07;
+  while (y > 1.2 && field(x, y, 0) > 0) y -= 0.005;
+  let lo = y, hi = y + 0.005;
+  for (let i = 0; i < 10; i++) { const m = (lo + hi) / 2; if (field(x, m, 0) < 0) lo = m; else hi = m; }
+  return lo;
+}
+
+function buildManeGeometry() {
+  const sb = new StrandBuilder();
+  const allow = new Uint8Array(bones.length);
+  for (const n of ['chest', 'neck1', 'neck2', 'neck3', 'head']) allow[boneIndex[n]] = 1;
+  const skin = p => skinAt(p.x, p.y, p.z, allow);
+  const ROOTS = 110;
+  for (let i = 0; i < ROOTS; i++) {
+    const t = i / (ROOTS - 1), x = lerp(0.47, 0.985, t), y = topSurfaceY(x);
+    for (let j = 0; j < 3; j++) {
+      const side = (i + j) % 5 < 3 ? 1 : -1;
+      const len = rr(0.27, 0.38) * (0.7 + 0.3 * Math.sin(Math.PI * t));
+      const pts = drape(new THREE.Vector3(x + rr(-0.004, 0.004), y - 0.004, side * rr(0.003, 0.02)),
+        new THREE.Vector3(rr(-0.3, 0.1), 0.3, side * 0.5), new THREE.Vector3(rr(-0.15, 0.05), -1, 0), len, 9, 0.005 + rr(0, 0.012));
+      sb.add(pts, rr(0.0055, 0.008), 0.0015, rr(0.7, 1.15), 1, 1.6, skin);
+    }
+  }
+  for (let i = 0; i < 26; i++) {     // forelock
+    const x = rr(0.99, 1.05), y = topSurfaceY(x);
+    const pts = drape(new THREE.Vector3(x, y - 0.004, rr(-0.03, 0.03)), new THREE.Vector3(1, 0.25, rr(-0.3, 0.3)),
+      new THREE.Vector3(0.2, -0.6, 0), rr(0.13, 0.19), 7, 0.006 + rr(0, 0.008));
+    sb.add(pts, 0.0055, 0.0012, rr(0.7, 1.15), 0.5, 1.6, skin);
+  }
+  return sb.build();
+}
+
+function buildTailGeometry() {
+  const sb = new StrandBuilder();
+  const cum = [0];
+  for (let i = 1; i < TAIL_JOINTS.length; i++) cum.push(cum[i - 1] + Math.hypot(TAIL_JOINTS[i][0] - TAIL_JOINTS[i - 1][0], TAIL_JOINTS[i][1] - TAIL_JOINTS[i - 1][1]));
+  const first = boneIndex.tail1, last = TAIL_JOINTS.length - 1;
+  const d0 = new THREE.Vector3(-0.13, -0.12, 0).normalize();
+  for (let n = 0; n < 190; n++) {
+    const u = Math.pow(rng(), 0.7), ang = rr(0, TAU), rad = 0.03 * (1 - 0.4 * u);
+    const start = new THREE.Vector3(lerp(-0.80, -0.93, u) - Math.abs(Math.cos(ang)) * rad * 0.6, lerp(1.41, 1.30, u) + Math.cos(ang) * rad * 0.4, Math.sin(ang) * rad);
+    const length = rr(0.72, 1.0) * (0.8 + 0.2 * u), segs = 14, sl = length / segs;
+    const v = d0.clone().add(new THREE.Vector3(rr(-0.1, 0.1), rr(-0.1, 0.1), Math.sin(ang) * 0.5)).normalize();
+    const grav = new THREE.Vector3(0.01, -1, 0), pts = [start.clone()], p = start.clone();
+    for (let i = 0; i < segs; i++) {
+      v.addScaledVector(grav, 0.3).normalize();
+      v.z *= 0.97;
+      p.addScaledVector(v, sl);
+      pts.push(p.clone());
+    }
+    const s0 = u * cum[1];
+    sb.add(pts, rr(0.005, 0.007), 0.0012, rr(0.7, 1.15), 0.35, 1.4, (pt, t) => {
+      // Blend along the tail chain so that each strand bends smoothly with the tail bones.
+      const s = s0 + t * length;
+      let seg = 0;
+      while (seg < last - 1 && s > cum[seg + 1]) seg++;
+      const c = clamp(seg + (s - cum[seg]) / (cum[seg + 1] - cum[seg]) - 0.5, 0, last);
+      const i0 = Math.floor(c), f = c - i0;
+      skinIdx[0] = first + i0; skinW[0] = 1 - f;
+      skinIdx[1] = first + Math.min(i0 + 1, last); skinW[1] = f;
+      skinIdx[2] = skinIdx[3] = 0; skinW[2] = skinW[3] = 0;
+    });
+  }
+  return sb.build();
+}
+
+// ───────────────────────── Rigid parts ─────────────────────────
+
+function buildHoofGeometry() {
+  // Rings from the ground up: [height, centre x, half-length, half-width]
+  const rings = [[0, 0, 0.066, 0.059], [0.012, -0.001, 0.068, 0.061], [0.045, -0.016, 0.056, 0.054], [0.084, -0.03, 0.045, 0.047]];
+  const N = 24, pos = [], idx = [];
+  for (const [y, cx, a, b] of rings) for (let i = 0; i < N; i++) {
+    const t = i / N * TAU;
+    pos.push(cx + Math.cos(t) * a, y, Math.sin(t) * b);
+  }
+  for (let r = 0; r < rings.length - 1; r++) for (let i = 0; i < N; i++) {
+    const a = r * N + i, b = r * N + (i + 1) % N;
+    idx.push(a, a + N, b, b, a + N, b + N);
+  }
+  const bottom = pos.length / 3; pos.push(0, 0.004, 0);
+  const top = bottom + 1; pos.push(-0.03, 0.09, 0);
+  const tr = (rings.length - 1) * N;
+  for (let i = 0; i < N; i++) {
+    idx.push(bottom, i, (i + 1) % N);
+    idx.push(top, tr + (i + 1) % N, tr + i);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function buildEarGeometry() {
+  const L = 0.17, NU = 10, NV = 12, pos = [], idx = [];
+  for (let u = 0; u <= NU; u++) {
+    const t = u / NU, r = 0.04 * Math.pow(Math.sin(Math.PI * (0.14 + 0.86 * t)), 0.75);
+    for (let v = 0; v <= NV; v++) {
+      const psi = lerp(0.6, TAU - 0.6, v / NV);
+      pos.push(r * Math.cos(psi) + 0.015 * t * t, t * L, r * Math.sin(psi) * 0.75);
+    }
+  }
+  for (let u = 0; u < NU; u++) for (let v = 0; v < NV; v++) {
+    const a = u * (NV + 1) + v, b = a + NV + 1;
+    idx.push(a, b, a + 1, a + 1, b, b + 1);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+// ───────────────────────── Coats ─────────────────────────
+
+const COATS = {
+  bay:      { swatch: '#6a3516', base: '#6b381a', points: '#0f0b09', pointsAmt: 1, muzzle: '#17100d', mane: '#0d0a09', hoof: '#3a312b', sheen: '#c98a5a', marking: 'blaze', socks: ['LH'] },
+  chestnut: { swatch: '#9a5226', base: '#8a4720', points: '#7a3e1c', pointsAmt: 0.5, muzzle: '#5a3220', mane: '#8f5026', hoof: '#3a2c22', sheen: '#e0a070', marking: 'blaze', socks: ['LF', 'LH', 'RH'] },
+  black:    { swatch: '#1b1614', base: '#16110f', points: '#0a0807', pointsAmt: 1, muzzle: '#0c0a09', mane: '#070606', hoof: '#151211', sheen: '#6f7480', marking: 'star', socks: [] },
+  grey:     { swatch: '#b4b2ad', base: '#aeaca7', points: '#4b4a4e', pointsAmt: 0.85, muzzle: '#3e3a3c', mane: '#d8d5cd', hoof: '#3a3634', sheen: '#f2f2f2', marking: null, socks: [], dapple: true },
+  palomino: { swatch: '#cf9b4d', base: '#c48f44', points: '#d2a866', pointsAmt: 0.6, muzzle: '#6a4f38', mane: '#eee4cf', hoof: '#5a4a3a', sheen: '#f5d9a0', marking: 'blaze', socks: ['RF', 'LH'] },
+};
+
+// ───────────────────────── Scene ─────────────────────────
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 0.55;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.prepend(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.fog = new THREE.Fog(0xc3d3df, 70, 420);
+const camera = new THREE.PerspectiveCamera(38, innerWidth / innerHeight, 0.1, 2000);
+camera.position.set(3.6, 1.75, 4.9);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0.1, 1.1, 0);
+controls.enableDamping = true;
+controls.enablePan = false;
+controls.minDistance = 2.2;
+controls.maxDistance = 30;
+controls.maxPolarAngle = Math.PI * 0.495;
+
+const sunDir = new THREE.Vector3(0.45, 0.55, 0.7).normalize();
+const sky = new Sky();
+sky.scale.setScalar(10000);
+Object.assign(sky.material.uniforms.turbidity, { value: 6 });
+Object.assign(sky.material.uniforms.rayleigh, { value: 1.6 });
+Object.assign(sky.material.uniforms.mieCoefficient, { value: 0.004 });
+Object.assign(sky.material.uniforms.mieDirectionalG, { value: 0.8 });
+sky.material.uniforms.sunPosition.value.copy(sunDir);
+{
+  const pmrem = new THREE.PMREMGenerator(renderer), envScene = new THREE.Scene();
+  envScene.add(sky);
+  scene.environment = pmrem.fromScene(envScene).texture;
+  scene.environmentIntensity = 0.45;
+  pmrem.dispose();
+}
+scene.add(sky);
+
+scene.add(new THREE.HemisphereLight(0xcfe2ff, 0x5a6a3a, 0.5));
+const sun = new THREE.DirectionalLight(0xfff1dc, 3.2);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -6, right: 6, top: 6, bottom: -6, near: 1, far: 80 });
+sun.shadow.bias = -0.0004;
+sun.shadow.normalBias = 0.02;
+scene.add(sun, sun.target);
+
+const PADDOCK_R = 42;
+
+function buildEnvironment() {
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = 512;
+  const g = cv.getContext('2d');
+  g.fillStyle = '#4a6b2c';
+  g.fillRect(0, 0, 512, 512);
+  for (let i = 0; i < 260; i++) {
+    g.fillStyle = `hsla(${rr(70, 105)}, ${rr(30, 50)}%, ${rr(20, 34)}%, 0.25)`;
+    g.beginPath(); g.arc(rr(0, 512), rr(0, 512), rr(10, 46), 0, TAU); g.fill();
+  }
+  for (let i = 0; i < 16000; i++) {
+    g.strokeStyle = `hsla(${rr(65, 110)}, ${rr(30, 60)}%, ${rr(18, 42)}%, 0.55)`;
+    const x = rr(0, 512), y = rr(0, 512);
+    g.beginPath(); g.moveTo(x, y); g.lineTo(x + rr(-3, 3), y + rr(-5, 5)); g.stroke();
+  }
+  const tex = new THREE.CanvasTexture(cv);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(160, 160);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  const ground = new THREE.Mesh(new THREE.CircleGeometry(700, 72), new THREE.MeshStandardMaterial({ map: tex, roughness: 1 }));
+  ground.rotation.x = -Math.PI / 2;
+  ground.receiveShadow = true;
+  scene.add(ground);
+
+  // Grass tufts: each blade is a double-faced triangle whose normal points straight up,
+  // so the tufts take the same light as the ground beneath them.
+  const BLADES = 6, pos = [], col = [], nor = [], idx = [];
+  for (let b = 0; b < BLADES; b++) {
+    const a = rr(0, TAU), r = rr(0, 0.07), bx = Math.cos(a) * r, bz = Math.sin(a) * r, w = rr(0.012, 0.022), h = rr(0.5, 1), dir = rr(0, TAU);
+    const o = pos.length / 3;
+    pos.push(bx - Math.cos(dir) * w, 0, bz - Math.sin(dir) * w, bx + Math.cos(dir) * w, 0, bz + Math.sin(dir) * w, bx + rr(-0.06, 0.06), h, bz + rr(-0.06, 0.06));
+    col.push(0.45, 0.45, 0.45, 0.45, 0.45, 0.45, 1, 1, 1);
+    nor.push(0, 1, 0, 0, 1, 0, 0, 1, 0);
+    idx.push(o, o + 1, o + 2, o, o + 2, o + 1);
+  }
+  const blade = new THREE.BufferGeometry();
+  blade.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  blade.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  blade.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  blade.setIndex(idx);
+  const COUNT = 50000;
+  const grass = new THREE.InstancedMesh(blade, new THREE.MeshLambertMaterial({ vertexColors: true }), COUNT);
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), c = new THREE.Color(), up = new THREE.Vector3(0, 1, 0);
+  for (let i = 0; i < COUNT; i++) {
+    const r = Math.sqrt(rng()) * 60, a = rr(0, TAU), h = rr(0.07, 0.17);
+    m.compose(p.set(Math.cos(a) * r, 0, Math.sin(a) * r), q.setFromAxisAngle(up, rr(0, TAU)), s.set(1.3, h, 1.3));
+    grass.setMatrixAt(i, m);
+    grass.setColorAt(i, c.setHSL(rr(0.2, 0.3), rr(0.4, 0.6), rr(0.2, 0.34)));
+  }
+  grass.frustumCulled = false;
+  grass.receiveShadow = true;
+  scene.add(grass);
+
+  const wood = new THREE.MeshStandardMaterial({ color: 0x6b5340, roughness: 0.9 });
+  const POSTS = 88;
+  const posts = new THREE.InstancedMesh(new THREE.BoxGeometry(0.14, 1.5, 0.14), wood, POSTS);
+  const chord = 2 * PADDOCK_R * Math.sin(Math.PI / POSTS);
+  const rails = new THREE.InstancedMesh(new THREE.BoxGeometry(chord + 0.1, 0.11, 0.045), wood, POSTS * 3);
+  for (let i = 0; i < POSTS; i++) {
+    const a = i / POSTS * TAU, am = (i + 0.5) / POSTS * TAU, rm = PADDOCK_R * Math.cos(Math.PI / POSTS);
+    m.compose(p.set(Math.cos(a) * PADDOCK_R, 0.75, Math.sin(a) * PADDOCK_R), q.setFromAxisAngle(up, -a), s.set(1, 1, 1));
+    posts.setMatrixAt(i, m);
+    q.setFromAxisAngle(up, -am + Math.PI / 2);
+    for (let r = 0; r < 3; r++) {
+      m.compose(p.set(Math.cos(am) * rm, 0.45 + r * 0.45, Math.sin(am) * rm), q, s);
+      rails.setMatrixAt(i * 3 + r, m);
+    }
+  }
+  posts.castShadow = rails.castShadow = true;
+  posts.frustumCulled = rails.frustumCulled = false;
+  scene.add(posts, rails);
+
+  const TREES = 110;
+  const trunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.22, 0.34, 3.4, 7), new THREE.MeshStandardMaterial({ color: 0x4a3a2c, roughness: 1 }), TREES);
+  const crowns = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 2), new THREE.MeshStandardMaterial({ roughness: 1 }), TREES * 4);
+  for (let i = 0; i < TREES; i++) {
+    const a = rr(0, TAU), r = rr(58, 170), x = Math.cos(a) * r, z = Math.sin(a) * r, size = rr(0.8, 1.5);
+    m.compose(p.set(x, 1.7 * size, z), q.identity(), s.setScalar(size));
+    trunks.setMatrixAt(i, m);
+    for (let k = 0; k < 4; k++) {
+      const cs = rr(2.0, 3.2) * size;
+      m.compose(p.set(x + rr(-1.4, 1.4) * size, (3.6 + rr(0, 2.6)) * size, z + rr(-1.4, 1.4) * size), q.identity(), s.set(cs, cs * rr(0.75, 0.95), cs));
+      crowns.setMatrixAt(i * 4 + k, m);
+      crowns.setColorAt(i * 4 + k, c.setHSL(rr(0.22, 0.31), rr(0.35, 0.55), rr(0.14, 0.24)));
+    }
+  }
+  trunks.frustumCulled = crowns.frustumCulled = false;
+  scene.add(trunks, crowns);
+}
+
+// ───────────────────────── Horse assembly ─────────────────────────
+
+const horse = {
+  pos: new THREE.Vector3(), heading: 0, speed: 0, turn: 0, target: null, pace: 'walk',
+  phase: 0, gait: 0, w: [1, 0, 0, 0], idle: true,
+  rearT: -1, wantRear: false, swish: 0, swishT: 2, lookYaw: 0, lookPitch: 0, breath: 0,
+  earT: [0, 0], ear: [{ y: 0, z: 0, ty: 0, tz: 0 }, { y: 0, z: 0, ty: 0, tz: 0 }],
+};
+const pose = { pitchPelvis: 0, pitchChest: 0 };
+let bodyGeo, coatMat, hairMat, hoofMat, earMat, ears = [], eyePos = [];
+
+function paintCoat(name) {
+  const pr = COATS[name], col = bodyGeo.attributes.color, pos = bodyGeo.attributes.position;
+  const base = new THREE.Color(pr.base), points = new THREE.Color(pr.points), muzzle = new THREE.Color(pr.muzzle), white = new THREE.Color('#e6e0d4'), c = new THREE.Color();
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i), az = Math.abs(z);
+    const n = noise3(x * 4, y * 4, z * 4) * 0.6 + noise3(x * 13, y * 13, z * 13) * 0.4;
+    let shade = 0.86 + 0.28 * n;
+    if (pr.dapple) {
+      const mask = sstep(0.8, 1.05, y) * sstep(0.8, 0.5, x);
+      shade *= lerp(1, lerp(0.66, 1.12, sstep(0.55, 0.22, cell3(x * 9, y * 9, z * 9))), mask);
+    }
+    c.copy(base).multiplyScalar(shade);
+    c.lerp(points, sstep(0.74, 0.46, y + 0.06 * (n - 0.5)) * pr.pointsAmt);
+    c.lerp(muzzle, sstep(0.19, 0.07, Math.hypot(x - 1.39, y - 1.52)) * 0.92);
+    for (const e of eyePos) c.multiplyScalar(lerp(1, 0.3, sstep(0.05, 0.022, Math.hypot(x - e.x, y - e.y, z - e.z))));
+
+    if (pr.marking) {
+      // Position along the face (t) and how far towards its front surface (fr) the vertex lies.
+      const t = ((x - 1.06) * 0.33 + (y - 1.90) * -0.37) / 0.2458;
+      const fr = (x - 1.06 - t * 0.33) * 0.746 + (y - 1.90 + t * 0.37) * 0.666;
+      let wz = 0;
+      if (pr.marking === 'blaze' && t > 0.08 && t < 0.95) wz = 0.02 + 0.014 * Math.sin(t * 3.1) + 0.008 * (n - 0.5);
+      if (pr.marking === 'star' && t > 0.1 && t < 0.28) wz = 0.03 * (1 - Math.abs(t - 0.19) / 0.09);
+      if (wz > 0 && fr > 0.03) c.lerp(white, sstep(wz, wz - 0.007, az));
+    }
+    if (y < 0.5 && pr.socks.includes((z < 0 ? 'L' : 'R') + (x > 0 ? 'F' : 'H'))) c.lerp(white, sstep(0.36, 0.32, y + 0.05 * (n - 0.5)));
+    col.setXYZ(i, c.r, c.g, c.b);
+  }
+  col.needsUpdate = true;
+  coatMat.sheenColor.set(pr.sheen);
+  hairMat.color.set(pr.mane);
+  hoofMat.color.set(pr.hoof);
+  earMat.color.copy(base).multiplyScalar(0.8);
+}
+
+function buildHorse() {
+  scene.add(B.root);
+  B.root.updateMatrixWorld(true);
+  const skeleton = new THREE.Skeleton(bones);
+  const bindMatrix = new THREE.Matrix4();
+  const skinned = (geo, mat) => {
+    const mesh = new THREE.SkinnedMesh(geo, mat);
+    mesh.bind(skeleton, bindMatrix);
+    mesh.castShadow = mesh.receiveShadow = true;
+    mesh.frustumCulled = false;
+    scene.add(mesh);
+    return mesh;
+  };
+
+  bodyGeo = buildBodyGeometry();
+  // Double-sided so that skin folding over itself at the elbow or flank never shows a hole.
+  coatMat = new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.6, sheen: 0.5, sheenRoughness: 0.45, side: THREE.DoubleSide, shadowSide: THREE.BackSide });
+  skinned(bodyGeo, coatMat);
+
+  hairMat = makeHairMaterial();
+  skinned(buildManeGeometry(), hairMat);
+  skinned(buildTailGeometry(), hairMat);
+
+  hoofMat = new THREE.MeshStandardMaterial({ roughness: 0.45 });
+  const hoofGeo = buildHoofGeometry();
+  for (const [s] of SIDES) for (const [end, home] of [['F', HOME_FORE], ['H', HOME_HIND]]) {
+    const hoof = new THREE.Mesh(hoofGeo, hoofMat), j = JOINTS['hoof' + end + s].p;
+    hoof.position.set(home[0] - j[0], home[1] - j[1], 0);
+    if (end === 'H') hoof.scale.set(0.95, 1, 0.93);
+    hoof.castShadow = true;
+    B['hoof' + end + s].add(hoof);
+  }
+
+  const headP = new THREE.Vector3(...JOINTS.head.p);
+  const eyeGeo = new THREE.SphereGeometry(0.021, 24, 16);
+  const eyeMat = new THREE.MeshPhysicalMaterial({ color: 0x0b0705, roughness: 0.06, clearcoat: 1, clearcoatRoughness: 0.05 });
+  const nostrilGeo = new THREE.SphereGeometry(0.014, 14, 10);
+  const nostrilMat = new THREE.MeshStandardMaterial({ color: 0x050404, roughness: 0.9 });
+  earMat = new THREE.MeshStandardMaterial({ roughness: 0.7, side: THREE.DoubleSide });
+  const earGeo = buildEarGeometry();
+  for (const [, sg] of SIDES) {
+    const eDir = new THREE.Vector3(0.12, 0.05, sg), eye = new THREE.Mesh(eyeGeo, eyeMat);
+    const eSurf = surfaceFrom(new THREE.Vector3(1.135, 1.795, 0), eDir);
+    eyePos.push(eSurf.clone());
+    eye.position.copy(eSurf).addScaledVector(eDir.normalize(), -0.012).sub(headP);
+    B.head.add(eye);
+
+    const nDir = new THREE.Vector3(0.7, 0.15, sg * 0.7), nostril = new THREE.Mesh(nostrilGeo, nostrilMat);
+    nostril.position.copy(surfaceFrom(new THREE.Vector3(1.37, 1.535, 0), nDir)).addScaledVector(nDir.normalize(), -0.008).sub(headP);
+    nostril.scale.set(0.8, 1.3, 0.8);
+    B.head.add(nostril);
+
+    const aDir = new THREE.Vector3(-0.15, 1, sg * 0.6), ear = new THREE.Mesh(earGeo, earMat);
+    ear.position.copy(surfaceFrom(new THREE.Vector3(1.03, 1.90, 0), aDir)).addScaledVector(aDir.normalize(), -0.012).sub(headP);
+    ear.castShadow = true;
+    ear.userData.sg = sg;
+    B.head.add(ear);
+    ears.push(ear);
+  }
+  paintCoat('bay');
+}
+
+// ───────────────────────── Locomotion ─────────────────────────
+// Each foot is planted in world space during stance and swung to a predicted touchdown
+// point; the leg is then solved backwards from the hoof in its own sagittal plane.
+
+const GAITS = [null,
+  // `stride` is how far a planted hoof travels under the body during one stance, in metres.
+  { name: 'Walking', duty: 0.62, stride: 0.8, tMin: 0.7, tMax: 1.2, off: { LH: 0, LF: 0.25, RH: 0.5, RF: 0.75 }, liftF: 0.09, liftH: 0.07, flexF: 0.7, flexH: 0.5, knee: 0.75, hock: 0.45, sink: 0.12, cF: 0.06, cH: 0.12, thud: 0.3 },
+  { name: 'Trotting', duty: 0.42, stride: 0.85, tMin: 0.45, tMax: 0.78, off: { LH: 0, RF: 0, RH: 0.5, LF: 0.5 }, liftF: 0.13, liftH: 0.10, flexF: 1.0, flexH: 0.75, knee: 1.1, hock: 0.7, sink: 0.2, cF: 0.07, cH: 0.13, thud: 0.55 },
+  { name: 'Galloping', duty: 0.26, stride: 0.95, tMin: 0.38, tMax: 0.56, off: { RH: 0, LH: 0.12, RF: 0.42, LF: 0.55 }, liftF: 0.2, liftH: 0.16, flexF: 1.25, flexH: 0.95, knee: 1.4, hock: 0.9, sink: 0.32, cF: 0.1, cH: 0.16, thud: 0.9 },
+];
+const PACE_SPEED = { walk: 1.4, trot: 3.4, gallop: 9 };
+const TOE = 0.065;
+
+const LEGS = [{ id: 'LH', hind: true, sg: -1 }, { id: 'LF', hind: false, sg: -1 }, { id: 'RH', hind: true, sg: 1 }, { id: 'RF', hind: false, sg: 1 }];
+for (const L of LEGS) {
+  const s = L.sg < 0 ? 'L' : 'R';
+  const names = L.hind ? ['thigh', 'gaskin', 'cannonH', 'pasternH', 'hoofH'] : ['scapula', 'humerus', 'forearm', 'cannonF', 'pasternF', 'hoofF'];
+  const jp = names.map(n => JOINTS[n + s].p), o = L.hind ? 0 : 1;
+  const ang = (a, b) => Math.atan2(b[1] - a[1], b[0] - a[0]), len = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
+  const home = L.hind ? HOME_HIND : HOME_FORE;
+  Object.assign(L, {
+    b: names.map(n => B[n + s]), parent: B[L.hind ? 'pelvis' : 'chest'],
+    sgn: L.hind ? 1 : -1,
+    vs: L.hind ? [0, 0] : [jp[1][0] - jp[0][0], jp[1][1] - jp[0][1]],
+    a1: ang(jp[o], jp[o + 1]), a2: ang(jp[o + 1], jp[o + 2]), a3: ang(jp[o + 2], jp[o + 3]),
+    l1: len(jp[o], jp[o + 1]), la: len(jp[o + 1], jp[o + 2]), lb: len(jp[o + 2], jp[o + 3]),
+    vp: [jp[o + 4][0] - jp[o + 3][0], jp[o + 4][1] - jp[o + 3][1]],
+    vh: [home[0] - jp[o + 4][0], home[1] - jp[o + 4][1]],
+    phiQ0: ang(jp[0], jp[o + 3]),
+    home: new THREE.Vector3(home[0], 0, L.sg * LEG_Z),
+    pos: new THREE.Vector3(home[0], 0, L.sg * LEG_Z), cur: new THREE.Vector3(), lift: new THREE.Vector3(),
+    phase: 0, swing: false, parked: true, s0: 0, pLift: 0, p: 0,
+  });
+  L.beta0 = L.sgn * (L.a3 - L.a2);
+  L.Q = L.b[0].position;
+}
+
+const _v = new THREE.Vector3(), _fwd = new THREE.Vector3(1, 0, 0), _right = new THREE.Vector3(0, 0, 1);
+
+function solveLeg(L, pitchW, pasternW, beta, rear, t) {
+  const Q = L.Q, parentPitch = L.hind ? pose.pitchPelvis : pose.pitchChest;
+  _v.copy(L.cur);
+  L.parent.worldToLocal(_v);
+  let pl = pitchW - parentPitch, ql = pasternW - parentPitch, ox = 0, oy = 0;
+  if (pitchW < 0) {     // heel lifted: the hoof pivots about its toe
+    const ex = TOE * (1 - Math.cos(pitchW)), ey = TOE * Math.sin(-pitchW), c = Math.cos(parentPitch), s = Math.sin(parentPitch);
+    ox = ex * c + ey * s; oy = -ex * s + ey * c;
+  }
+  let gx = _v.x - Q.x + ox, gy = _v.y - Q.y + oy, gz = _v.z - Q.z;
+  if (rear > 0 && !L.hind) {    // forelegs fold up under the chest
+    const paw = Math.sin(t * 7 + L.sg * 1.4);
+    gx = lerp(gx, 0.42 + 0.05 * paw, rear); gy = lerp(gy, -0.80 + 0.07 * paw, rear); gz = lerp(gz, 0, rear);
+    pl = lerp(pl, -1.3, rear); ql = lerp(ql, -0.65, rear); beta = lerp(beta, 1.7 + 0.2 * paw, rear);
+  }
+  const abduct = clamp(Math.atan2(-gz, -gy), -0.45, 0.45);
+  const gyp = -Math.hypot(gy, gz);
+
+  let c = Math.cos(pl), s = Math.sin(pl);
+  const cx = gx - (L.vh[0] * c - L.vh[1] * s), cy = gyp - (L.vh[0] * s + L.vh[1] * c);
+  c = Math.cos(ql); s = Math.sin(ql);
+  const fx = cx - (L.vp[0] * c - L.vp[1] * s), fy = cy - (L.vp[0] * s + L.vp[1] * c);
+
+  let scap = 0, sx = 0, sy = 0;
+  if (!L.hind) {      // the shoulder blade swings with the limb
+    scap = clamp(0.5 * wrapPi(Math.atan2(fy, fx) - L.phiQ0), -0.35, 0.35);
+    c = Math.cos(scap); s = Math.sin(scap);
+    sx = L.vs[0] * c - L.vs[1] * s; sy = L.vs[0] * s + L.vs[1] * c;
+  }
+  const { l1, la, lb } = L, dx = fx - sx, dy = fy - sy;
+  let d = Math.hypot(dx, dy);
+  let lv = Math.sqrt(la * la + lb * lb + 2 * la * lb * Math.cos(beta));
+  if (d > 0.985 * (l1 + lv)) {      // open the lower joint when the limb has to reach
+    const need = d / 0.985 - l1;
+    beta = Math.acos(clamp((need * need - la * la - lb * lb) / (2 * la * lb), Math.cos(beta), 0.995));
+    lv = Math.sqrt(la * la + lb * lb + 2 * la * lb * Math.cos(beta));
+  }
+  const delta = Math.atan2(lb * Math.sin(beta), la + lb * Math.cos(beta));
+  d = clamp(d, Math.abs(l1 - lv) + 0.01, (l1 + lv) * 0.999);
+  const phi = Math.atan2(dy, dx);
+  const A1 = phi + L.sgn * Math.acos(clamp((l1 * l1 + d * d - lv * lv) / (2 * l1 * d), -1, 1));
+  const kx = sx + l1 * Math.cos(A1), ky = sy + l1 * Math.sin(A1);
+  const A2 = Math.atan2(sy + d * Math.sin(phi) - ky, sx + d * Math.cos(phi) - kx) - L.sgn * delta;
+  const A3 = A2 + L.sgn * beta;
+  const R1 = A1 - L.a1, R2 = A2 - L.a2, R3 = A3 - L.a3, b = L.b;
+  if (L.hind) {
+    b[0].rotation.set(abduct, 0, R1); b[1].rotation.z = R2 - R1; b[2].rotation.z = R3 - R2; b[3].rotation.z = ql - R3; b[4].rotation.z = pl - ql;
+  } else {
+    b[0].rotation.set(abduct, 0, scap); b[1].rotation.z = R1 - scap; b[2].rotation.z = R2 - R1; b[3].rotation.z = R3 - R2; b[4].rotation.z = ql - R3; b[5].rotation.z = pl - ql;
+  }
+}
+
+// ───────────────────────── Sound ─────────────────────────
+
+let audio = null, noiseBuffer = null, soundOn = true;
+function initAudio() {
+  if (audio) return;
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  if (!Ctx) return;
+  audio = new Ctx();
+  noiseBuffer = audio.createBuffer(1, audio.sampleRate, audio.sampleRate);
+  const d = noiseBuffer.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+}
+function thud(volume) {
+  if (!audio || !soundOn || audio.state !== 'running') return;
+  const t = audio.currentTime, src = audio.createBufferSource(), lp = audio.createBiquadFilter(), g = audio.createGain();
+  src.buffer = noiseBuffer;
+  lp.type = 'lowpass'; lp.frequency.value = 380 + Math.random() * 220;
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(volume * 0.5, t + 0.004);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + 0.11);
+  src.connect(lp).connect(g).connect(audio.destination);
+  src.start(t, Math.random() * 0.8, 0.13);
+  const osc = audio.createOscillator(), og = audio.createGain();
+  osc.frequency.setValueAtTime(100, t);
+  osc.frequency.exponentialRampToValueAtTime(42, t + 0.09);
+  og.gain.setValueAtTime(volume * 0.45, t);
+  og.gain.exponentialRampToValueAtTime(0.0001, t + 0.1);
+  osc.connect(og).connect(audio.destination);
+  osc.start(t); osc.stop(t + 0.12);
+}
+function whinny() {
+  if (!audio || !soundOn || audio.state !== 'running') return;
+  const t = audio.currentTime, osc = audio.createOscillator(), sub = audio.createOscillator();
+  const vib = audio.createOscillator(), vibGain = audio.createGain(), bp = audio.createBiquadFilter(), g = audio.createGain(), subGain = audio.createGain();
+  osc.type = 'sawtooth'; sub.type = 'square';
+  for (const [o, m] of [[osc, 1], [sub, 0.5]]) {
+    o.frequency.setValueAtTime(650 * m, t);
+    o.frequency.linearRampToValueAtTime(1750 * m, t + 0.18);
+    o.frequency.linearRampToValueAtTime(1400 * m, t + 0.6);
+    o.frequency.linearRampToValueAtTime(600 * m, t + 1.4);
+  }
+  vib.frequency.setValueAtTime(9, t);
+  vib.frequency.linearRampToValueAtTime(13, t + 1.4);
+  vibGain.gain.setValueAtTime(30, t);
+  vibGain.gain.linearRampToValueAtTime(190, t + 1.2);
+  vib.connect(vibGain); vibGain.connect(osc.frequency); vibGain.connect(sub.frequency);
+  bp.type = 'bandpass'; bp.frequency.value = 1500; bp.Q.value = 0.9;
+  subGain.gain.value = 0.35;
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(0.16, t + 0.07);
+  g.gain.setValueAtTime(0.16, t + 0.8);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + 1.5);
+  osc.connect(bp); sub.connect(subGain).connect(bp); bp.connect(g).connect(audio.destination);
+  for (const o of [osc, sub, vib]) { o.start(t); o.stop(t + 1.55); }
+}
+
+// ───────────────────────── Interaction ─────────────────────────
+
+let paceMode = 'auto', roam = true, roamT = 3.5, coat = 'bay';
+const pointer = new THREE.Vector2(0, 0), raycaster = new THREE.Raycaster(), groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+const lookPoint = new THREE.Vector3(3, 1.5, 3), _a = new THREE.Vector3(), _b = new THREE.Vector3(), _hit = new THREE.Vector3();
+let hasPointer = false;
+
+const marker = new THREE.Mesh(new THREE.RingGeometry(0.32, 0.4, 48), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false }));
+marker.rotation.x = -Math.PI / 2;
+marker.position.y = 0.04;
+scene.add(marker);
+
+function setPointer(e) {
+  pointer.set(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+  raycaster.setFromCamera(pointer, camera);
+}
+function rayHitsHorse() {
+  const ray = raycaster.ray, near = (a, b, r) => ray.distanceSqToSegment(a, b) < r * r;
+  _a.setFromMatrixPosition(B.pelvis.matrixWorld); _a.y -= 0.12;
+  _b.setFromMatrixPosition(B.chest.matrixWorld); _b.y -= 0.1;
+  if (near(_a, _b, 0.42)) return true;
+  _a.setFromMatrixPosition(B.neck3.matrixWorld);
+  if (near(_b, _a, 0.26)) return true;
+  _b.set(0.3, -0.3, 0).applyMatrix4(B.head.matrixWorld);
+  return near(_a, _b, 0.16);
+}
+function goTo(x, z) {
+  const r = Math.hypot(x, z), max = PADDOCK_R - 4;
+  if (r > max) { x *= max / r; z *= max / r; }
+  horse.target = new THREE.Vector3(x, 0, z);
+  const dist = Math.hypot(x - horse.pos.x, z - horse.pos.z);
+  horse.pace = paceMode !== 'auto' ? paceMode : dist > 16 ? 'gallop' : dist > 5 ? 'trot' : 'walk';
+  marker.position.set(x, 0.04, z);
+  marker.material.opacity = 0.9;
+}
+function rear() {
+  horse.target = null;
+  horse.wantRear = true;
+}
+
+let downX = 0, downY = 0, downT = 0;
+renderer.domElement.addEventListener('pointerdown', e => { initAudio(); audio?.resume(); downX = e.clientX; downY = e.clientY; downT = performance.now(); });
+renderer.domElement.addEventListener('pointermove', e => {
+  setPointer(e);
+  hasPointer = true;
+  renderer.domElement.style.cursor = rayHitsHorse() ? 'pointer' : 'default';
+});
+renderer.domElement.addEventListener('pointerup', e => {
+  if (Math.hypot(e.clientX - downX, e.clientY - downY) > 6 || performance.now() - downT > 500) return;
+  setPointer(e);
+  if (rayHitsHorse()) rear();
+  else if (raycaster.ray.intersectPlane(groundPlane, _hit) && _hit.distanceTo(camera.position) < 300) { goTo(_hit.x, _hit.z); roamT = rr(6, 10); }
+});
+
+function setPace(mode) {
+  paceMode = mode;
+  for (const btn of document.querySelectorAll('#paces button')) btn.classList.toggle('on', btn.dataset.pace === mode);
+  if (horse.target && mode !== 'auto') horse.pace = mode;
+}
+for (const btn of document.querySelectorAll('#paces button')) btn.addEventListener('click', () => setPace(btn.dataset.pace));
+const hudAudio = fn => () => { initAudio(); audio?.resume(); fn(); };
+document.getElementById('rearBtn').addEventListener('click', hudAudio(rear));
+document.getElementById('roamBtn').addEventListener('click', e => { roam = !roam; roamT = 1; e.currentTarget.classList.toggle('on', roam); });
+document.getElementById('soundBtn').addEventListener('click', hudAudio(() => { soundOn = !soundOn; document.getElementById('soundBtn').classList.toggle('on', soundOn); }));
+for (const name in COATS) {
+  const sw = document.createElement('button');
+  sw.className = 'swatch' + (name === coat ? ' on' : '');
+  sw.style.background = COATS[name].swatch;
+  sw.title = name[0].toUpperCase() + name.slice(1);
+  sw.setAttribute('aria-label', sw.title + ' coat');
+  sw.addEventListener('click', () => {
+    coat = name;
+    paintCoat(name);
+    for (const el of document.querySelectorAll('.swatch')) el.classList.toggle('on', el === sw);
+  });
+  document.getElementById('coats').append(sw);
+}
+addEventListener('keydown', e => {
+  const pace = { 1: 'auto', 2: 'walk', 3: 'trot', 4: 'gallop' }[e.key];
+  if (pace) setPace(pace);
+  if (e.key === 'r' || e.key === 'R') { initAudio(); audio?.resume(); rear(); }
+});
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+// ───────────────────────── Animation ─────────────────────────
+
+const statusEl = document.getElementById('status');
+const _land = new THREE.Vector3(), _focus = new THREE.Vector3();
+let time = 0;
+
+/** Where a hoof should touch down so that it passes under its home position at mid-stance, allowing for the turn. */
+function landingPoint(L, g, stance, tRem, out) {
+  const tMid = tRem + 0.5 * stance, a = horse.heading + horse.turn * tMid, ca = Math.cos(a), sa = Math.sin(a);
+  const x = L.home.x + (L.hind ? g.cH : g.cF) * clamp(horse.speed, 0, 1), z = L.home.z * (1 - 0.25 * clamp(horse.speed / 1.2, 0, 1));
+  out.copy(horse.pos).addScaledVector(_fwd, horse.speed * tMid);
+  out.x += x * ca + z * sa;
+  out.z += z * ca - x * sa;
+  return out;
+}
+
+function update(dt) {
+  time += dt;
+  const h = horse;
+
+  // Rearing
+  if (h.wantRear && h.idle && h.rearT < 0) { h.wantRear = false; h.rearT = 0; whinny(); }
+  let rearAmt = 0;
+  if (h.rearT >= 0) {
+    const before = h.rearT;
+    h.rearT += dt;
+    rearAmt = Math.min(sstep(0, 0.7, h.rearT), 1 - sstep(1.5, 2.2, h.rearT));
+    if (before < 2.1 && h.rearT >= 2.1) { thud(0.8); thud(0.7); }
+    if (h.rearT > 2.3) h.rearT = -1;
+  }
+
+  // Roaming
+  if (roam && h.idle && h.rearT < 0 && !h.wantRear && !h.target) {
+    roamT -= dt;
+    if (roamT <= 0) {
+      const a = rr(0, TAU), r = rr(5, PADDOCK_R - 8);
+      goTo(Math.cos(a) * r, Math.sin(a) * r);
+      marker.material.opacity = 0;
+      roamT = rr(3, 7);
+    }
+  }
+
+  // Steering
+  let vWant = 0, turnWant = 0;
+  if (h.target && h.rearT < 0) {
+    const dx = h.target.x - h.pos.x, dz = h.target.z - h.pos.z, dist = Math.hypot(dx, dz);
+    const dA = wrapPi(Math.atan2(-dz, dx) - h.heading);
+    if (dist < 0.35 || (dist < 1.3 && Math.abs(dA) > 1.3)) h.target = null;
+    else {
+      const facing = clamp(1.5 - Math.abs(dA) * 0.9, 0.12, 1);
+      vWant = Math.max(Math.min(PACE_SPEED[h.pace] * facing, Math.sqrt(8 * Math.max(dist - 0.3, 0.02)) + 0.3), 0.7);
+      const wMax = 1.3 / (1 + h.speed * 0.25);
+      turnWant = clamp(dA * 3, -wMax, wMax);
+    }
+  }
+  h.turn += (turnWant - h.turn) * (1 - Math.exp(-dt * 8));
+  h.heading = wrapPi(h.heading + h.turn * dt);
+  h.speed += clamp(vWant - h.speed, -5.5 * dt, 3.2 * dt);
+  if (!h.target && h.speed < 0.03) h.speed = 0;
+  _fwd.set(Math.cos(h.heading), 0, -Math.sin(h.heading));
+  _right.set(Math.sin(h.heading), 0, Math.cos(h.heading));
+  h.pos.addScaledVector(_fwd, h.speed * dt);
+  marker.material.opacity = h.target ? Math.max(marker.material.opacity - dt * 0.25, 0.35) : Math.max(marker.material.opacity - dt * 2, 0);
+
+  // Gait selection and blended gait parameters
+  const moving = h.target !== null || h.speed > 0;
+  let gi = h.gait;
+  if (h.idle && !moving) gi = 0;
+  else {
+    if (gi === 0) gi = 1;
+    if (gi === 1 && h.speed > 1.8) gi = 2;
+    if (gi === 2 && h.speed > 4.3) gi = 3;
+    if (gi === 3 && h.speed < 3.9) gi = 2;
+    if (gi === 2 && h.speed < 1.55) gi = 1;
+  }
+  h.gait = gi;
+  const kw = 1 - Math.exp(-dt * 5);
+  for (let i = 0; i < 4; i++) h.w[i] += ((i === gi ? 1 : 0) - h.w[i]) * kw;
+  const w = h.w, wSum = w[1] + w[2] + w[3];
+  const m1 = wSum > 1e-3 ? w[1] / wSum : 1, m2 = wSum > 1e-3 ? w[2] / wSum : 0, m3 = wSum > 1e-3 ? w[3] / wSum : 0;
+  const g = {};
+  for (const key of ['duty', 'liftF', 'liftH', 'flexF', 'flexH', 'knee', 'hock', 'sink', 'cF', 'cH', 'thud']) g[key] = m1 * GAITS[1][key] + m2 * GAITS[2][key] + m3 * GAITS[3][key];
+  const cycle = k => clamp(GAITS[k].stride / (Math.max(h.speed, 0.2) * GAITS[k].duty), GAITS[k].tMin, GAITS[k].tMax);
+  const T = Math.min(m1 * cycle(1) + m2 * cycle(2) + m3 * cycle(3), 1 / (Math.max(h.speed, 0.2) * g.duty));
+  const stance = g.duty * T, off = GAITS[gi || 1].off, mv = clamp(h.speed / 1.2, 0, 1);
+
+  // Footfall timing
+  if (moving) {
+    h.idle = false;
+    for (const L of LEGS) if (L.parked) { L.parked = false; L.phase = Math.min(frac(h.phase + off[L.id]), g.duty); }
+  }
+  if (!h.idle) {
+    h.phase = frac(h.phase + dt / T);
+    for (const L of LEGS) {
+      if (L.parked) continue;
+      const err = frac(h.phase + off[L.id] - L.phase + 0.5) - 0.5;
+      L.phase += dt / T * (1 + clamp(err * 6, -0.25, 1.5));
+      // A planted hoof that the body has left too far behind or beside steps early.
+      _v.subVectors(L.pos, h.pos);
+      const ahead = _v.dot(_fwd) - L.home.x, aside = _v.dot(_right) - L.home.z;
+      if (!L.swing && (ahead < -0.5 || ahead > 0.75 || Math.abs(aside) > 0.3)) L.phase = Math.max(L.phase, g.duty);
+      if (L.phase >= 1) {
+        L.phase -= 1;
+        if (L.swing) {
+          L.swing = false;
+          landingPoint(L, g, stance, 0, L.pos).y = 0;
+          thud(g.thud * (0.4 + 0.6 * mv));
+        }
+        if (!moving) L.parked = true;
+      } else if (!L.swing && L.phase >= g.duty) {
+        if (!moving && landingPoint(L, g, 0, 0, _land).distanceTo(L.pos) < 0.06) { L.parked = true; L.phase = 0; continue; }
+        L.phase = Math.min(L.phase, 0.85);
+        L.s0 = L.phase; L.swing = true; L.pLift = L.p;
+        L.lift.copy(L.pos);
+      }
+    }
+    if (!moving && LEGS.every(L => L.parked)) h.idle = true;
+  }
+
+  // Trunk
+  const ph = h.phase;
+  const bob = w[1] * -0.012 * Math.cos(2 * TAU * (ph - 0.31)) + w[2] * -0.035 * Math.cos(2 * TAU * (ph - 0.21)) + w[3] * (0.05 * Math.cos(TAU * (ph - 0.9)) - 0.03);
+  const pitch = w[3] * 0.06 * Math.cos(TAU * (ph - 0.2));
+  const flex = w[3] * 0.14 * Math.cos(TAU * (ph - 0.95));
+  const sway = w[1] * 0.025 * Math.sin(TAU * ph);
+  const roll = clamp(-h.speed * h.turn * 0.02, -0.22, 0.22);
+  h.breath += dt * (1.6 + 5 * clamp(h.speed / 9, 0, 1));
+  const breathe = 0.012 * Math.sin(h.breath);
+
+  B.root.position.copy(h.pos);
+  B.root.rotation.y = h.heading;
+  const pb = B.pelvis.userData.bind;
+  B.pelvis.position.set(pb.x - 0.25 * rearAmt, pb.y + bob - pitch * 0.5 - 0.12 * rearAmt + 0.004 * Math.sin(time * 0.7) * w[0], pb.z);
+  pose.pitchPelvis = pitch + flex + 0.85 * rearAmt;
+  pose.pitchChest = pitch + 0.85 * rearAmt;
+  B.pelvis.rotation.set(roll, sway, pose.pitchPelvis);
+  B.spine.rotation.set(0, -sway, -flex * 0.5);
+  B.chest.rotation.z = -flex * 0.5;
+  B.ribs.scale.set(1, 1 + breathe * 0.6, 1 + breathe);
+
+  // Head and neck: the idle horse watches the pointer
+  let yawT = clamp(h.turn * 0.25, -0.4, 0.4), pitchT = 0;
+  if (hasPointer && w[0] > 0.5 && rearAmt === 0) {
+    raycaster.setFromCamera(pointer, camera);
+    _a.setFromMatrixPosition(B.head.matrixWorld);
+    raycaster.ray.closestPointToPoint(_a, lookPoint);
+    if (lookPoint.distanceTo(_a) < 0.7) lookPoint.copy(camera.position);
+    B.chest.worldToLocal(_v.copy(lookPoint));
+    const lx = _v.x - B.neck1.position.x, lz = _v.z, ly = _v.y - 0.62;
+    const yaw = Math.atan2(-lz, lx);
+    if (Math.abs(yaw) < 2.2) { yawT = clamp(yaw, -1.15, 1.15); pitchT = clamp(Math.atan2(ly, Math.hypot(lx, lz)) * 0.6, -0.5, 0.3); }
+  }
+  const kl = 1 - Math.exp(-dt * 3);
+  h.lookYaw += (yawT - h.lookYaw) * kl;
+  h.lookPitch += (pitchT - h.lookPitch) * kl;
+  const yaw = h.lookYaw, lp = h.lookPitch;
+  const nodW = w[1] * 0.045 * Math.sin(2 * TAU * ph + 1), nodG = -w[3] * 0.10 * Math.cos(TAU * (ph - 0.62));
+  B.neck1.rotation.set(0, yaw * 0.25, -0.08 * w[1] - 0.03 * w[2] - 0.30 * w[3] + nodW + nodG - pitch * 0.6 - 0.30 * rearAmt + lp * 0.3);
+  B.neck2.rotation.set(0, yaw * 0.25, -0.10 * w[3] + nodG * 0.4 + lp * 0.3);
+  B.neck3.rotation.set(0, yaw * 0.2, 0.04 * w[2]);
+  B.head.rotation.set(0, yaw * 0.3, 0.28 * w[3] - 0.08 * w[2] - nodW * 0.5 - 0.35 * rearAmt + lp * 0.4);
+
+  B.root.updateMatrixWorld(true);
+
+  // Limbs
+  for (const L of LEGS) {
+    let p = 0, q = 0, beta = L.beta0;
+    if (L.swing) {
+      const s = clamp((L.phase - L.s0) / (1 - L.s0), 0, 1);
+      landingPoint(L, g, stance, (1 - L.phase) * T, _land);
+      const amp = clamp(L.lift.distanceTo(_land) / 0.35, 0.3, 1), arc = Math.sin(Math.PI * Math.pow(s, 0.8));
+      L.cur.lerpVectors(L.lift, _land, 0.5 - 0.5 * Math.cos(Math.PI * s));
+      L.cur.y = (L.hind ? g.liftH : g.liftF) * amp * arc;
+      p = lerp(L.pLift, 0.1 * mv, s) - (L.hind ? g.flexH : g.flexF) * amp * Math.sin(Math.PI * s);
+      q = 0.5 * p;
+      beta += (L.hind ? g.hock : g.knee) * amp * arc;
+    } else {
+      L.cur.copy(L.pos);
+      if (!L.parked) {
+        const u = clamp(L.phase / g.duty, 0, 1);
+        p = 0.1 * mv * (1 - sstep(0, 0.12, u)) - 0.5 * mv * sstep(0.78, 1, u);
+        q = g.sink * mv * Math.pow(Math.sin(Math.PI * u), 0.7) + 0.5 * p;
+      }
+      L.p = p;
+    }
+    solveLeg(L, p, q, beta, rearAmt, time);
+  }
+
+  // Tail, ears and hair
+  const stream = clamp(h.speed / 9, 0, 1);
+  h.swishT -= dt;
+  if (h.swishT <= 0) { h.swish = 1; h.swishT = rr(2.5, 7); }
+  h.swish = Math.max(h.swish - dt * 0.9, 0);
+  const swish = Math.max(h.swish, 0.3 * w[1], 0.15);
+  for (let i = 0; i < 6; i++) {
+    B['tail' + (i + 1)].rotation.set(
+      swish * Math.sin(time * 5.5 - i * 0.8) * (0.05 + 0.05 * i),
+      0,
+      (i === 0 ? -0.5 * stream - 0.3 * rearAmt : -0.13 * stream) + stream * 0.07 * Math.sin(time * 9 - i * 1.1));
+  }
+  const pinned = Math.max(w[3] * 0.8, rearAmt);
+  ears.forEach((ear, i) => {
+    const e = h.ear[i], sg = ear.userData.sg;
+    h.earT[i] -= dt;
+    if (h.earT[i] <= 0) { h.earT[i] = rr(0.6, 3.5); e.ty = rr(-0.5, 0.7); e.tz = rr(-0.1, 0.25); }
+    const ke = 1 - Math.exp(-dt * 10);
+    e.y += (e.ty - e.y) * ke; e.z += (e.tz - e.z) * ke;
+    ear.rotation.set(sg * 0.3, -sg * (0.5 + e.y * (1 - pinned)), -0.2 + e.z * (1 - pinned) + 1.0 * pinned);
+  });
+  hairUniforms.uStream.value = stream;
+  hairUniforms.uFlutter.value += dt * (2 + 9 * stream);
+
+  // Camera and sun follow the horse
+  _focus.set(h.pos.x, 1.1 + 0.5 * rearAmt, h.pos.z).sub(controls.target).multiplyScalar(1 - Math.exp(-dt * 10));
+  controls.target.add(_focus);
+  camera.position.add(_focus);
+  controls.update();
+  sun.target.position.copy(h.pos);
+  sun.position.copy(h.pos).addScaledVector(sunDir, 40);
+
+  statusEl.textContent = (h.rearT >= 0 ? 'Rearing' : h.idle ? 'Standing' : GAITS[gi || 1].name) + ' · ' + h.speed.toFixed(1) + ' m/s';
+}
+
+function start() {
+  buildEnvironment();
+  buildHorse();
+  document.getElementById('loading').classList.add('done');
+  const clock = new THREE.Clock();
+  renderer.setAnimationLoop(() => {
+    update(Math.min(clock.getDelta(), 0.05));
+    renderer.render(scene, camera);
+  });
+  window.horseDemo = { horse, goTo, rear, setPace, camera, controls, update, LEGS, B };
+}
+
+requestAnimationFrame(() => setTimeout(() => {
+  try { start(); } catch (err) {
+    console.error(err);
+    document.getElementById('loadingText').textContent = 'Could not build the scene: ' + err.message;
+  }
+}, 30));
+</script>
+<script>
+  // Module scripts fail silently if the CDN is unreachable, so report that case here.
+  addEventListener('error', e => {
+    if (e.target && e.target.tagName === 'SCRIPT') document.getElementById('loadingText').textContent = 'Could not load Three.js – an internet connection is required.';
+  }, true);
+  setTimeout(() => {
+    if (!document.querySelector('canvas')) document.getElementById('loadingText').textContent = 'Could not load Three.js – an internet connection is required.';
+  }, 12000);
+</script>
+</body>
+</html>
