@@ -1,0 +1,938 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Interactive 3D Horse</title>
+<style>
+  :root {
+    --ink: #2b221c;
+    --muted: #6f635a;
+    --paper: rgba(255, 252, 246, 0.93);
+    --line: #d6cab9;
+    --accent: #7b4526;
+    --focus: #2f64a8;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    height: 100%;
+    overflow: hidden;
+    background: #e9e2d4;
+    color: var(--ink);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  }
+  #scene { position: fixed; inset: 0; }
+  #scene canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  .card {
+    position: fixed;
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    box-shadow: 0 10px 28px rgba(55, 40, 25, 0.12);
+    backdrop-filter: blur(6px);
+  }
+  .panel { left: 16px; top: 16px; width: 290px; padding: 16px; }
+  .info { right: 16px; top: 16px; width: 290px; padding: 14px 16px; }
+  h1 { margin: 0; font-size: 18px; font-weight: 650; }
+  .sub { margin: 4px 0 0; font-size: 13px; line-height: 1.45; color: var(--muted); }
+  .group { margin-top: 14px; }
+  .label {
+    display: block;
+    margin-bottom: 6px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip {
+    font: inherit;
+    font-size: 13px;
+    min-height: 36px;
+    padding: 6px 12px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: #fff;
+    color: var(--ink);
+    cursor: pointer;
+  }
+  .chip:hover { border-color: #b49d84; }
+  .chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .swatch {
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    border-radius: 50%;
+    border: 2px solid #fff;
+    box-shadow: 0 0 0 1px var(--line);
+    cursor: pointer;
+  }
+  .swatch[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--accent); }
+  button:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+  .hint { margin: 14px 0 0; font-size: 12px; line-height: 1.5; color: var(--muted); }
+  .part-name { font-size: 15px; font-weight: 650; }
+  .part-text { margin: 6px 0 0; font-size: 13px; line-height: 1.5; color: var(--muted); }
+  .tip {
+    position: fixed;
+    left: 0;
+    top: 0;
+    pointer-events: none;
+    padding: 5px 9px;
+    border-radius: 8px;
+    background: rgba(43, 34, 28, 0.9);
+    color: #fff;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  .tip[hidden] { display: none; }
+  @media (max-width: 760px) {
+    .panel { top: auto; bottom: 12px; left: 12px; right: 12px; width: auto; max-height: 52vh; overflow: auto; }
+    .info { top: 12px; left: 12px; right: 12px; width: auto; }
+  }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+<div id="scene"></div>
+
+<section class="card panel" aria-labelledby="title">
+  <h1 id="title">Interactive horse</h1>
+  <p class="sub">A bay horse built from code, about 1.6&nbsp;m tall at the withers (16 hands).</p>
+
+  <div class="group">
+    <span class="label" id="gait-label">Gait</span>
+    <div class="row" role="group" aria-labelledby="gait-label" id="gaits">
+      <button class="chip" type="button" data-gait="stand" aria-pressed="true">Stand</button>
+      <button class="chip" type="button" data-gait="walk" aria-pressed="false">Walk</button>
+      <button class="chip" type="button" data-gait="trot" aria-pressed="false">Trot</button>
+      <button class="chip" type="button" data-gait="gallop" aria-pressed="false">Gallop</button>
+    </div>
+  </div>
+
+  <div class="group">
+    <span class="label" id="coat-label">Coat colour</span>
+    <div class="row" role="group" aria-labelledby="coat-label" id="coats"></div>
+  </div>
+
+  <div class="group row">
+    <button class="chip" type="button" id="neigh">Neigh</button>
+    <button class="chip" type="button" id="spin" aria-pressed="false">Auto-rotate</button>
+    <button class="chip" type="button" id="reset">Reset view</button>
+  </div>
+
+  <p class="hint">Drag to orbit, scroll or pinch to zoom, right-drag or two-finger drag to pan. Hover over a part to name it, click it to learn more.</p>
+</section>
+
+<aside class="card info" aria-live="polite">
+  <div class="part-name" id="part-name">Whole horse</div>
+  <p class="part-text" id="part-text">Hover over the horse to see its parts, then click one to read about it.</p>
+</aside>
+
+<div class="tip" id="tip" role="presentation" hidden></div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+const ZERO = new THREE.Vector3(0, 0, 0);
+const SIDE = new THREE.Vector3(0, 0, 1);
+const UP = new THREE.Vector3(0, 1, 0);
+const HOME_POSITION = new THREE.Vector3(3.1, 1.75, 4.6);
+const HOME_TARGET = new THREE.Vector3(0.12, 1.02, 0);
+const GROUND_TILE = 2;
+const LEG_REACH = 1.15;
+const LEG_Z = 0.17;
+const DEFAULT_TEXT = 'Hover over the horse to see its parts, then click one to read about it.';
+
+const COATS = {
+  bay: { name: 'Bay', coat: 0x7b4526, points: 0x1e1613 },
+  chestnut: { name: 'Chestnut', coat: 0x9b5630, points: 0x7a4026 },
+  black: { name: 'Black', coat: 0x242019, points: 0x14110f },
+  grey: { name: 'Grey', coat: 0xc2bfb9, points: 0x46423f },
+};
+
+const GAITS = {
+  stand: { freq: 0, amp: 0, flex: 0, offsets: { LF: 0, RF: 0, LH: 0, RH: 0 } },
+  walk: { freq: 1, amp: 0.36, flex: 0.8, offsets: { LH: 0, LF: 0.25, RH: 0.5, RF: 0.75 } },
+  trot: { freq: 1.9, amp: 0.4, flex: 0.9, offsets: { LF: 0, RH: 0, RF: 0.5, LH: 0.5 } },
+  gallop: { freq: 2.6, amp: 0.55, flex: 1.2, offsets: { RH: 0, LH: 0.05, RF: 0.33, LF: 0.42 } },
+};
+const LEG_KEYS = ['LF', 'RF', 'LH', 'RH'];
+
+const PARTS = {
+  head: ['Head', 'Long and narrow, carrying the eyes, ears and a sensitive muzzle that the horse uses to explore and to pick up food.'],
+  eyes: ['Eyes', 'Set high and on the sides of the head, giving a very wide field of view, with a blind spot directly in front of the face.'],
+  ears: ['Ears', 'Each ear rotates independently, so the ears show where the horse is paying attention and how it feels.'],
+  neck: ['Neck', 'Joins the withers to the head. The strong nuchal ligament runs along its top to help hold the head up with little effort.'],
+  mane: ['Mane', 'Long hair along the crest of the neck, growing from the poll towards the withers.'],
+  barrel: ['Barrel', "Houses the heart and lungs. A resting adult horse's heart typically beats about 28 to 44 times a minute."],
+  hindquarters: ['Hindquarters', 'Powerful gluteal and thigh muscles drive the stride. The hock works as a lever that turns that power into forward motion.'],
+  forelegs: ['Forelegs', 'Carry roughly 60% of the body weight. The stay apparatus lets a horse rest a leg with little muscular effort.'],
+  hindlegs: ['Hind legs', 'The hock is the joint equivalent to a human ankle, and the hind legs provide most of the forward drive.'],
+  hooves: ['Hooves', 'The hoof wall is made of keratin and grows continuously, roughly 6 to 10 mm a month.'],
+  tail: ['Tail', 'Long hairs grow from the dock, the bony base of the tail, which is an extension of the spine.'],
+};
+
+function makeRandom(seed) {
+  let s = seed;
+  return () => (s = (s * 16807) % 2147483647) / 2147483647;
+}
+
+function hairTexture() {
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const g = canvas.getContext('2d');
+  const rand = makeRandom(7);
+  g.fillStyle = '#ffffff';
+  g.fillRect(0, 0, size, size);
+  g.lineCap = 'round';
+  for (let i = 0; i < 2600; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const length = 8 + rand() * 26;
+    const drift = (rand() - 0.5) * 4;
+    g.strokeStyle = rand() < 0.6
+      ? `rgba(0, 0, 0, ${0.04 + rand() * 0.14})`
+      : `rgba(255, 255, 255, ${0.1 + rand() * 0.2})`;
+    g.lineWidth = 0.8 + rand() * 1.4;
+    for (const dx of [-size, 0, size]) {
+      for (const dy of [-size, 0, size]) {
+        g.beginPath();
+        g.moveTo(x + dx, y + dy);
+        g.lineTo(x + dx + drift, y + dy + length);
+        g.stroke();
+      }
+    }
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 8;
+  return texture;
+}
+
+function groundTexture() {
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const g = canvas.getContext('2d');
+  const rand = makeRandom(91);
+  const tones = ['#b09f80', '#9a8868', '#e2d7c0', '#8a7a5f', '#c4b596'];
+  g.fillStyle = '#cfc2a8';
+  g.fillRect(0, 0, size, size);
+  for (let i = 0; i < 2200; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const radius = 0.6 + rand() * 2.2;
+    g.fillStyle = tones[Math.floor(rand() * tones.length)];
+    g.globalAlpha = 0.45 + rand() * 0.45;
+    for (const dx of [-size, 0, size]) {
+      for (const dy of [-size, 0, size]) {
+        g.beginPath();
+        g.arc(x + dx, y + dy, radius, 0, Math.PI * 2);
+        g.fill();
+      }
+    }
+  }
+  g.globalAlpha = 1;
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.repeat.set(10, 10);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 8;
+  return texture;
+}
+
+// Sweeps an elliptical cross-section along a smooth spine through the stations.
+// Each station gives rx (along the reference-derived side axis) and ry (along the up axis).
+function sweep(stations, { radial = 24, samples = 40, reference = UP, uScale = 2, vScale = 2 } = {}) {
+  const curve = new THREE.CatmullRomCurve3(
+    stations.map((s) => new THREE.Vector3(s.x, s.y, s.z ?? 0)),
+    false,
+    'centripetal',
+  );
+  const last = stations.length - 1;
+  const radiusAt = (t, key) => {
+    const f = Math.min(t * last, last - 1e-9);
+    const i = Math.floor(f);
+    const k = f - i;
+    return stations[i][key] + (stations[i + 1][key] - stations[i][key]) * k;
+  };
+
+  const ring = radial + 1;
+  const positions = [];
+  const uvs = [];
+  const indices = [];
+  const point = new THREE.Vector3();
+  const tangent = new THREE.Vector3();
+  const side = new THREE.Vector3();
+  const lift = new THREE.Vector3();
+  let length = 0;
+  let previous = null;
+
+  for (let i = 0; i <= samples; i++) {
+    const t = i / samples;
+    curve.getPoint(t, point);
+    curve.getTangent(t, tangent).normalize();
+    if (previous) length += point.distanceTo(previous);
+    previous = point.clone();
+    side.crossVectors(tangent, reference).normalize();
+    lift.crossVectors(side, tangent).normalize();
+    const rx = radiusAt(t, 'rx');
+    const ry = radiusAt(t, 'ry');
+    for (let j = 0; j <= radial; j++) {
+      const a = (j / radial) * Math.PI * 2;
+      const c = Math.cos(a) * rx;
+      const s = Math.sin(a) * ry;
+      positions.push(
+        point.x + side.x * c + lift.x * s,
+        point.y + side.y * c + lift.y * s,
+        point.z + side.z * c + lift.z * s,
+      );
+      uvs.push((j / radial) * uScale, length * vScale);
+    }
+  }
+
+  for (let i = 0; i < samples; i++) {
+    for (let j = 0; j < radial; j++) {
+      const a = i * ring + j;
+      const b = (i + 1) * ring + j;
+      indices.push(a, b, a + 1, b, b + 1, a + 1);
+    }
+  }
+
+  const startCentre = positions.length / 3;
+  curve.getPoint(0, point);
+  positions.push(point.x, point.y, point.z);
+  uvs.push(0, 0);
+  for (let j = 0; j < radial; j++) indices.push(startCentre, j, j + 1);
+
+  const endRing = samples * ring;
+  const endCentre = positions.length / 3;
+  curve.getPoint(1, point);
+  positions.push(point.x, point.y, point.z);
+  uvs.push(0, length * vScale);
+  for (let j = 0; j < radial; j++) indices.push(endCentre, endRing + j + 1, endRing + j);
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+
+  // Average the normals where the seam duplicates vertices, so the surface shades without a line.
+  const normal = geometry.attributes.normal;
+  for (let i = 0; i <= samples; i++) {
+    const a = i * ring;
+    const b = a + radial;
+    const x = normal.getX(a) + normal.getX(b);
+    const y = normal.getY(a) + normal.getY(b);
+    const z = normal.getZ(a) + normal.getZ(b);
+    const len = Math.hypot(x, y, z) || 1;
+    normal.setXYZ(a, x / len, y / len, z / len);
+    normal.setXYZ(b, x / len, y / len, z / len);
+  }
+  normal.needsUpdate = true;
+  return geometry;
+}
+
+// Renderer and scene
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({ antialias: true });
+} catch (error) {
+  document.getElementById('part-name').textContent = 'WebGL unavailable';
+  document.getElementById('part-text').textContent = 'This browser cannot show 3D graphics, so the horse cannot be displayed.';
+  throw error;
+}
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+const canvas = renderer.domElement;
+canvas.setAttribute('role', 'img');
+canvas.setAttribute('aria-label', 'Interactive 3D model of a bay horse. Drag to orbit, scroll to zoom, hover or click a part to identify it.');
+document.getElementById('scene').appendChild(canvas);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xe9e2d4);
+scene.fog = new THREE.Fog(0xe9e2d4, 9, 24);
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+pmrem.dispose();
+scene.environmentIntensity = 0.55;
+
+const camera = new THREE.PerspectiveCamera(35, 1, 0.05, 100);
+camera.position.copy(HOME_POSITION);
+const controls = new OrbitControls(camera, canvas);
+controls.target.copy(HOME_TARGET);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.minDistance = 2.2;
+controls.maxDistance = 12;
+controls.maxPolarAngle = Math.PI * 0.49;
+controls.autoRotateSpeed = 0.8;
+controls.update();
+
+const hemisphere = new THREE.HemisphereLight(0xfff4e6, 0x6e5f4b, 0.7);
+scene.add(hemisphere);
+const key = new THREE.DirectionalLight(0xfff1df, 2.4);
+key.position.set(3.5, 5, 3.5);
+key.castShadow = true;
+key.shadow.mapSize.set(2048, 2048);
+key.shadow.camera.left = -2.2;
+key.shadow.camera.right = 2.2;
+key.shadow.camera.top = 2.2;
+key.shadow.camera.bottom = -2.2;
+key.shadow.camera.near = 0.5;
+key.shadow.camera.far = 14;
+key.shadow.camera.updateProjectionMatrix();
+key.shadow.bias = -0.0004;
+key.shadow.normalBias = 0.02;
+key.shadow.radius = 5;
+key.target.position.set(0.1, 0.9, 0);
+scene.add(key, key.target);
+const rim = new THREE.DirectionalLight(0xffe2c4, 0.9);
+rim.position.set(-4, 3, -3.5);
+scene.add(rim);
+
+const groundTex = groundTexture();
+const ground = new THREE.Mesh(
+  new THREE.PlaneGeometry(20, 20),
+  new THREE.MeshStandardMaterial({ map: groundTex, roughness: 1, metalness: 0 }),
+);
+ground.rotation.x = -Math.PI / 2;
+ground.receiveShadow = true;
+scene.add(ground);
+
+// Materials
+const hair = hairTexture();
+const materials = {
+  coat: new THREE.MeshPhysicalMaterial({
+    map: hair, roughness: 0.5, sheen: 0.4, sheenRoughness: 0.4, clearcoat: 0.2, clearcoatRoughness: 0.35,
+  }),
+  points: new THREE.MeshPhysicalMaterial({
+    map: hair, roughness: 0.62, sheen: 0.3, sheenRoughness: 0.5,
+  }),
+  hoof: new THREE.MeshPhysicalMaterial({
+    color: 0x2b2421, roughness: 0.4, clearcoat: 0.35, clearcoatRoughness: 0.3,
+  }),
+  eye: new THREE.MeshPhysicalMaterial({
+    color: 0x070504, roughness: 0.1, clearcoat: 1, clearcoatRoughness: 0.04,
+  }),
+};
+
+function applyCoat(key) {
+  const coat = COATS[key];
+  materials.coat.color.setHex(coat.coat);
+  materials.points.color.setHex(coat.points);
+  for (const button of document.querySelectorAll('.swatch')) {
+    button.setAttribute('aria-pressed', String(button.dataset.coat === key));
+  }
+}
+
+// Horse construction. Geometry is built in world-space coordinates, then shifted
+// into the local space of the group that animates it.
+const SPHERE = new THREE.SphereGeometry(1, 40, 28);
+const pickable = [];
+const hoofAnchors = [];
+const horse = new THREE.Group();
+scene.add(horse);
+const ZERO_ORIGIN = ZERO;
+
+function makeGroup(parent, pivot, parentPivot) {
+  const group = new THREE.Group();
+  group.position.copy(pivot).sub(parentPivot);
+  parent.add(group);
+  return group;
+}
+
+function register(group, mesh, part) {
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  mesh.userData.part = part;
+  group.add(mesh);
+  pickable.push(mesh);
+  return mesh;
+}
+
+function addSweep(group, origin, stations, material, part, options) {
+  const geometry = sweep(stations, options);
+  geometry.translate(-origin.x, -origin.y, -origin.z);
+  return register(group, new THREE.Mesh(geometry, material), part);
+}
+
+function addBlob(group, origin, centre, radii, material, part, rotationZ = 0) {
+  const mesh = new THREE.Mesh(SPHERE, material);
+  mesh.position.copy(centre).sub(origin);
+  mesh.scale.set(radii[0], radii[1], radii[2]);
+  mesh.rotation.z = rotationZ;
+  return register(group, mesh, part);
+}
+
+const TORSO = [
+  { x: -0.84, y: 1.24, rx: 0.06, ry: 0.14 },
+  { x: -0.78, y: 1.2, rx: 0.15, ry: 0.23 },
+  { x: -0.66, y: 1.27, rx: 0.26, ry: 0.3 },
+  { x: -0.42, y: 1.25, rx: 0.31, ry: 0.31 },
+  { x: -0.12, y: 1.19, rx: 0.32, ry: 0.32 },
+  { x: 0.18, y: 1.17, rx: 0.31, ry: 0.31 },
+  { x: 0.42, y: 1.24, rx: 0.28, ry: 0.32 },
+  { x: 0.58, y: 1.3, rx: 0.2, ry: 0.28 },
+  { x: 0.66, y: 1.36, rx: 0.14, ry: 0.22 },
+];
+const NECK = [
+  { x: 0.4, y: 1.36, rx: 0.2, ry: 0.2 },
+  { x: 0.52, y: 1.56, rx: 0.16, ry: 0.17 },
+  { x: 0.66, y: 1.74, rx: 0.13, ry: 0.14 },
+  { x: 0.78, y: 1.9, rx: 0.11, ry: 0.12 },
+  { x: 0.88, y: 2.0, rx: 0.095, ry: 0.1 },
+];
+const HEAD = [
+  { x: 0.84, y: 2.02, rx: 0.07, ry: 0.09 },
+  { x: 0.96, y: 1.95, rx: 0.082, ry: 0.1 },
+  { x: 1.08, y: 1.86, rx: 0.075, ry: 0.09 },
+  { x: 1.19, y: 1.75, rx: 0.066, ry: 0.075 },
+  { x: 1.27, y: 1.65, rx: 0.056, ry: 0.06 },
+  { x: 1.31, y: 1.6, rx: 0.042, ry: 0.046 },
+  { x: 1.33, y: 1.58, rx: 0.02, ry: 0.024 },
+];
+const EAR = [
+  { x: 0.86, y: 2.07, rx: 0.016, ry: 0.024 },
+  { x: 0.85, y: 2.15, rx: 0.013, ry: 0.02 },
+  { x: 0.83, y: 2.21, rx: 0.009, ry: 0.014 },
+  { x: 0.82, y: 2.24, rx: 0.004, ry: 0.008 },
+];
+const TAIL_PATH = [[-0.8, 1.44], [-0.9, 1.28], [-0.98, 1.06], [-1.02, 0.84], [-1.03, 0.6]];
+const CREST = [[0.24, 1.48], [0.39, 1.66], [0.55, 1.83], [0.69, 1.97], [0.8, 2.06]];
+const NECK_PIVOT = new THREE.Vector3(0.4, 1.36, 0);
+const HEAD_PIVOT = new THREE.Vector3(0.86, 2.0, 0);
+const TAIL_PIVOT = new THREE.Vector3(-0.8, 1.44, 0);
+const LEG_SWEEP = { radial: 20, samples: 36, reference: SIDE, uScale: 2, vScale: 2 };
+
+const FRONT_LEG = {
+  upper: [
+    { x: 0.44, y: 1.22, rx: 0.13, ry: 0.13 },
+    { x: 0.45, y: 1.04, rx: 0.11, ry: 0.11 },
+    { x: 0.46, y: 0.86, rx: 0.08, ry: 0.08 },
+    { x: 0.465, y: 0.68, rx: 0.06, ry: 0.06 },
+    { x: 0.47, y: 0.55, rx: 0.05, ry: 0.05 },
+    { x: 0.47, y: 0.5, rx: 0.05, ry: 0.05 },
+  ],
+  lower: [
+    { x: 0.47, y: 0.5, rx: 0.05, ry: 0.05 },
+    { x: 0.472, y: 0.36, rx: 0.034, ry: 0.034 },
+    { x: 0.478, y: 0.24, rx: 0.036, ry: 0.036 },
+    { x: 0.486, y: 0.16, rx: 0.028, ry: 0.028 },
+    { x: 0.49, y: 0.12, rx: 0.03, ry: 0.03 },
+  ],
+  hoof: [
+    { x: 0.49, y: 0.12, rx: 0.03, ry: 0.028 },
+    { x: 0.49, y: 0.07, rx: 0.038, ry: 0.034 },
+    { x: 0.49, y: 0.02, rx: 0.046, ry: 0.04 },
+    { x: 0.49, y: 0, rx: 0.044, ry: 0.038 },
+  ],
+  part: 'forelegs',
+  flexSign: -1,
+};
+const HIND_LEG = {
+  upper: [
+    { x: -0.52, y: 1.24, rx: 0.16, ry: 0.16 },
+    { x: -0.56, y: 1.04, rx: 0.14, ry: 0.14 },
+    { x: -0.52, y: 0.9, rx: 0.1, ry: 0.1 },
+    { x: -0.49, y: 0.74, rx: 0.08, ry: 0.08 },
+    { x: -0.52, y: 0.6, rx: 0.065, ry: 0.065 },
+    { x: -0.55, y: 0.47, rx: 0.055, ry: 0.055 },
+    { x: -0.55, y: 0.42, rx: 0.05, ry: 0.05 },
+  ],
+  lower: [
+    { x: -0.55, y: 0.42, rx: 0.05, ry: 0.05 },
+    { x: -0.545, y: 0.3, rx: 0.034, ry: 0.034 },
+    { x: -0.54, y: 0.22, rx: 0.038, ry: 0.038 },
+    { x: -0.535, y: 0.16, rx: 0.028, ry: 0.028 },
+    { x: -0.532, y: 0.12, rx: 0.03, ry: 0.03 },
+  ],
+  hoof: [
+    { x: -0.532, y: 0.12, rx: 0.03, ry: 0.028 },
+    { x: -0.532, y: 0.07, rx: 0.038, ry: 0.034 },
+    { x: -0.532, y: 0.02, rx: 0.046, ry: 0.04 },
+    { x: -0.532, y: 0, rx: 0.044, ry: 0.038 },
+  ],
+  part: 'hindlegs',
+  flexSign: 1,
+};
+
+const body = { torso: null, neck: null, head: null, tail: null, ears: [] };
+const coatMaterial = materials.coat;
+const pointsMaterial = materials.points;
+const legs = [];
+
+// Torso and musculature
+body.torso = addSweep(horse, ZERO_ORIGIN, TORSO, coatMaterial, 'barrel', { radial: 40, samples: 60 });
+for (const side of [-1, 1]) {
+  const z = side * 0.2;
+  addBlob(horse, ZERO_ORIGIN, new THREE.Vector3(-0.52, 1.28, z), [0.26, 0.28, 0.12], coatMaterial, 'hindquarters');
+  addBlob(horse, ZERO_ORIGIN, new THREE.Vector3(0.5, 1.24, z), [0.2, 0.27, 0.12], coatMaterial, 'forelegs');
+}
+
+// Neck, mane, head, eyes, ears and nostrils
+body.neck = makeGroup(horse, NECK_PIVOT, ZERO_ORIGIN);
+addSweep(body.neck, NECK_PIVOT, NECK, coatMaterial, 'neck', { radial: 32, samples: 40 });
+
+const maneRandom = makeRandom(23);
+for (let k = 0; k < 30; k++) {
+  const spread = -0.035 + (k / 29) * 0.07 + (maneRandom() - 0.5) * 0.008;
+  const fall = 0.6 + maneRandom() * 0.5;
+  const stations = CREST.map(([x, y], i) => {
+    const f = i / (CREST.length - 1);
+    return {
+      x: x - 0.79 * 0.02 - 0.03 * f * fall,
+      y: y + 0.61 * 0.02 - 0.05 * f * f,
+      z: spread + 0.05 * f * fall,
+      rx: 0.011 * (1 - 0.35 * f),
+      ry: 0.009 * (1 - 0.35 * f),
+    };
+  });
+  addSweep(body.neck, NECK_PIVOT, stations, pointsMaterial, 'mane', { radial: 6, samples: 14, reference: SIDE, uScale: 1, vScale: 4 });
+}
+
+body.head = makeGroup(body.neck, HEAD_PIVOT, NECK_PIVOT);
+addSweep(body.head, HEAD_PIVOT, HEAD, coatMaterial, 'head', { radial: 30, samples: 44 });
+const jawAngle = Math.atan2(-0.43, 0.475);
+addBlob(body.head, HEAD_PIVOT, new THREE.Vector3(1.0, 1.83, 0), [0.2, 0.075, 0.07], coatMaterial, 'head', jawAngle);
+addBlob(body.head, HEAD_PIVOT, new THREE.Vector3(1.25, 1.66, 0), [0.07, 0.06, 0.058], pointsMaterial, 'head');
+for (const side of [-1, 1]) {
+  addBlob(body.head, HEAD_PIVOT, new THREE.Vector3(1.3, 1.6, 0.03 * side), [0.018, 0.014, 0.014], materials.hoof, 'head');
+  addBlob(body.head, HEAD_PIVOT, new THREE.Vector3(0.99, 1.94, 0.078 * side), [0.03, 0.03, 0.03], materials.eye, 'eyes');
+}
+for (const side of [-1, 1]) {
+  const base = new THREE.Vector3(0.86, 2.07, 0.04 * side);
+  const earGroup = makeGroup(body.head, base, HEAD_PIVOT);
+  const stations = EAR.map((s) => ({ ...s, z: base.z }));
+  addSweep(earGroup, base, stations, pointsMaterial, 'ears', { radial: 14, samples: 14, reference: SIDE, uScale: 1, vScale: 3 });
+  body.ears.push(earGroup);
+}
+
+// Tail
+body.tail = makeGroup(horse, TAIL_PIVOT, ZERO_ORIGIN);
+const tailRandom = makeRandom(61);
+for (let k = 0; k < 36; k++) {
+  const angle = (k / 36) * Math.PI * 2;
+  const r = 0.55 + tailRandom() * 0.45;
+  const stations = TAIL_PATH.map(([x, y], i) => {
+    const f = i / (TAIL_PATH.length - 1);
+    const w = (0.012 + 0.05 * f) * r;
+    return {
+      x: x + Math.sin(angle) * w - 0.02 * f,
+      y,
+      z: Math.cos(angle) * w * 0.8 + 0.02 * Math.sin(3 * f + k),
+      rx: 0.011 - 0.004 * f,
+      ry: 0.009 - 0.003 * f,
+    };
+  });
+  addSweep(body.tail, TAIL_PIVOT, stations, pointsMaterial, 'tail', { radial: 6, samples: 14, reference: SIDE, uScale: 1, vScale: 4 });
+}
+
+// Legs: upper segment pivots at the shoulder or hip, lower segment at the knee or hock.
+function withZ(list, z) {
+  return list.map((s) => ({ ...s, z }));
+}
+
+function buildLeg(key, z, spec) {
+  const top = new THREE.Vector3(spec.upper[0].x, spec.upper[0].y, z);
+  const joint = new THREE.Vector3(spec.lower[0].x, spec.lower[0].y, z);
+  const foot = new THREE.Vector3(spec.hoof[spec.hoof.length - 1].x, 0, z);
+  const upper = makeGroup(horse, top, ZERO_ORIGIN);
+  addSweep(upper, top, withZ(spec.upper, z), coatMaterial, spec.part, LEG_SWEEP);
+  const lower = makeGroup(upper, joint, top);
+  addSweep(lower, joint, withZ(spec.lower, z), pointsMaterial, spec.part, LEG_SWEEP);
+  addSweep(lower, joint, withZ(spec.hoof, z), materials.hoof, 'hooves', LEG_SWEEP);
+  const anchor = new THREE.Object3D();
+  anchor.position.copy(foot).sub(joint);
+  lower.add(anchor);
+  hoofAnchors.push(anchor);
+  return { key, upper, lower, flexSign: spec.flexSign };
+}
+
+legs.push(buildLeg('LF', -LEG_Z, FRONT_LEG));
+legs.push(buildLeg('RF', LEG_Z, FRONT_LEG));
+legs.push(buildLeg('LH', -LEG_Z, HIND_LEG));
+legs.push(buildLeg('RH', LEG_Z, HIND_LEG));
+
+// Animation state
+const gait = {
+  name: 'stand',
+  freq: 0,
+  amp: 0,
+  flex: 0,
+  cycle: 0,
+  offsets: { ...GAITS.stand.offsets },
+};
+const expression = { neighTimer: 0, reaction: 0, earFlick: 0 };
+let elapsed = 0;
+
+// Swing for t in [0, 0.5), stance (linear, so the foot slides at the ground speed) for [0.5, 1).
+function stride(t) {
+  if (t < 0.5) {
+    const s = t / 0.5;
+    return { hip: -Math.cos(Math.PI * s), lift: Math.sin(Math.PI * s) };
+  }
+  const s = (t - 0.5) / 0.5;
+  return { hip: 1 - 2 * s, lift: 0 };
+}
+
+function updateGait(dt) {
+  const target = GAITS[gait.name];
+  const k = 1 - Math.exp(-dt * 3.5);
+  gait.freq += (target.freq - gait.freq) * k;
+  gait.amp += (target.amp - gait.amp) * k;
+  gait.flex += (target.flex - gait.flex) * k;
+  for (const key of LEG_KEYS) {
+    gait.offsets[key] += (target.offsets[key] - gait.offsets[key]) * k;
+  }
+  gait.cycle = (gait.cycle + gait.freq * dt) % 1;
+  for (const leg of legs) {
+    const t = (gait.cycle + gait.offsets[leg.key]) % 1;
+    const { hip, lift } = stride(t);
+    leg.upper.rotation.z = hip * gait.amp;
+    leg.lower.rotation.z = leg.flexSign * gait.flex * lift;
+  }
+}
+
+function updateExpression(dt) {
+  expression.neighTimer = Math.max(0, expression.neighTimer - dt);
+  const reactionTarget = expression.neighTimer > 0 ? 1 : 0;
+  expression.reaction += (reactionTarget - expression.reaction) * (1 - Math.exp(-dt * 4));
+  expression.earFlick = Math.max(0, expression.earFlick - dt * 3);
+  if (Math.random() < dt * 0.2) expression.earFlick = Math.max(expression.earFlick, 0.5);
+
+  const beat = Math.sin(2 * Math.PI * gait.cycle);
+  const nod = gait.amp * 0.035 * beat;
+  const reaction = expression.reaction;
+  body.neck.rotation.z = 0.015 * Math.sin(elapsed * 0.9) + 0.22 * reaction + nod;
+  body.head.rotation.z = -0.1 * reaction - 0.5 * nod;
+  body.torso.position.y = 0.004 * Math.sin(elapsed * 1.9);
+  body.tail.rotation.z = -0.08 - 0.3 * reaction + 0.06 * gait.amp * beat;
+  body.tail.rotation.x = 0.06 * Math.sin(elapsed * 1.3) + 0.08 * gait.amp * beat;
+  for (const ear of body.ears) {
+    ear.rotation.set(0, 0, -0.6 * reaction - 0.25 * expression.earFlick);
+  }
+}
+
+// Keeps the lowest hoof on the ground, so the horse neither floats nor sinks during a gait.
+const scratch = new THREE.Vector3();
+function settleOnGround() {
+  horse.position.y = 0;
+  horse.updateMatrixWorld(true);
+  let lowest = Infinity;
+  for (const anchor of hoofAnchors) {
+    anchor.getWorldPosition(scratch);
+    lowest = Math.min(lowest, scratch.y);
+  }
+  horse.position.y = -lowest;
+}
+
+function scrollGround(dt) {
+  const speed = 4 * gait.amp * LEG_REACH * gait.freq;
+  groundTex.offset.x = (groundTex.offset.x + (speed * dt) / GROUND_TILE) % 1;
+}
+
+// Audio: a synthesised whinny, started from a click so browsers allow it.
+let audioContext = null;
+function whinny() {
+  try {
+    const AudioCtor = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtor) return;
+    audioContext = audioContext || new AudioCtor();
+    if (audioContext.state === 'suspended') audioContext.resume();
+    const now = audioContext.currentTime;
+    const duration = 1.6;
+    const osc = audioContext.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(420, now);
+    osc.frequency.linearRampToValueAtTime(980, now + 0.35);
+    osc.frequency.linearRampToValueAtTime(1150, now + 0.9);
+    osc.frequency.linearRampToValueAtTime(640, now + duration);
+    const vibrato = audioContext.createOscillator();
+    vibrato.frequency.value = 5.5;
+    const vibratoDepth = audioContext.createGain();
+    vibratoDepth.gain.value = 22;
+    vibrato.connect(vibratoDepth);
+    vibratoDepth.connect(osc.frequency);
+    const formant = audioContext.createBiquadFilter();
+    formant.type = 'bandpass';
+    formant.frequency.value = 1400;
+    formant.Q.value = 2.2;
+    const gain = audioContext.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(0.25, now + 0.12);
+    gain.gain.setValueAtTime(0.25, now + duration - 0.35);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+    osc.connect(formant);
+    formant.connect(gain);
+    gain.connect(audioContext.destination);
+    vibrato.start(now);
+    osc.start(now);
+    vibrato.stop(now + duration);
+    osc.stop(now + duration);
+  } catch (error) {
+    // Audio is optional; the animation still plays without it.
+  }
+}
+
+// Interaction
+const partName = document.getElementById('part-name');
+const partText = document.getElementById('part-text');
+const tip = document.getElementById('tip');
+const raycaster = new THREE.Raycaster();
+const pointerNdc = new THREE.Vector2();
+const pointer = { x: 0, y: 0, inside: false, pressed: false, downX: 0, downY: 0 };
+
+function pickAt(clientX, clientY) {
+  const rect = canvas.getBoundingClientRect();
+  pointerNdc.set(
+    ((clientX - rect.left) / rect.width) * 2 - 1,
+    -((clientY - rect.top) / rect.height) * 2 + 1,
+  );
+  raycaster.setFromCamera(pointerNdc, camera);
+  const hit = raycaster.intersectObjects(pickable, false)[0];
+  return hit ? hit.object.userData.part : null;
+}
+
+function showPart(part) {
+  const [name, text] = part ? PARTS[part] : ['Whole horse', DEFAULT_TEXT];
+  partName.textContent = name;
+  partText.textContent = text;
+}
+
+function updateHover() {
+  if (!pointer.inside || pointer.pressed) {
+    tip.hidden = true;
+    canvas.style.cursor = '';
+    return;
+  }
+  const part = pickAt(pointer.x, pointer.y);
+  if (!part) {
+    tip.hidden = true;
+    canvas.style.cursor = '';
+    return;
+  }
+  tip.textContent = PARTS[part][0];
+  tip.hidden = false;
+  tip.style.transform = `translate(${pointer.x + 14}px, ${pointer.y + 16}px)`;
+  canvas.style.cursor = 'pointer';
+}
+
+canvas.addEventListener('pointermove', (event) => {
+  pointer.x = event.clientX;
+  pointer.y = event.clientY;
+  pointer.inside = true;
+});
+canvas.addEventListener('pointerleave', () => {
+  pointer.inside = false;
+});
+canvas.addEventListener('pointerdown', (event) => {
+  pointer.pressed = true;
+  pointer.downX = event.clientX;
+  pointer.downY = event.clientY;
+});
+canvas.addEventListener('pointerup', (event) => {
+  pointer.pressed = false;
+  const moved = Math.hypot(event.clientX - pointer.downX, event.clientY - pointer.downY);
+  if (moved >= 6) return;
+  const part = pickAt(event.clientX, event.clientY);
+  showPart(part);
+  if (part === 'ears' || part === 'head' || part === 'eyes') expression.earFlick = 1;
+});
+canvas.addEventListener('pointercancel', () => {
+  pointer.pressed = false;
+});
+
+document.getElementById('gaits').addEventListener('click', (event) => {
+  const button = event.target.closest('button[data-gait]');
+  if (!button) return;
+  gait.name = button.dataset.gait;
+  for (const other of document.querySelectorAll('#gaits button')) {
+    other.setAttribute('aria-pressed', String(other === button));
+  }
+});
+
+const coatWrap = document.getElementById('coats');
+for (const [key, coat] of Object.entries(COATS)) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'swatch';
+  button.dataset.coat = key;
+  button.title = coat.name;
+  button.setAttribute('aria-label', `${coat.name} coat`);
+  button.style.background = `#${coat.coat.toString(16).padStart(6, '0')}`;
+  button.addEventListener('click', () => applyCoat(key));
+  coatWrap.appendChild(button);
+}
+applyCoat('bay');
+
+const neighButton = document.getElementById('neigh');
+neighButton.addEventListener('click', () => {
+  expression.neighTimer = 1.8;
+  expression.earFlick = 1;
+  whinny();
+});
+
+const spinButton = document.getElementById('spin');
+spinButton.addEventListener('click', () => {
+  controls.autoRotate = !controls.autoRotate;
+  spinButton.setAttribute('aria-pressed', String(controls.autoRotate));
+});
+
+document.getElementById('reset').addEventListener('click', () => {
+  camera.position.copy(HOME_POSITION);
+  controls.target.copy(HOME_TARGET);
+  controls.update();
+});
+
+function resize() {
+  const width = window.innerWidth;
+  const height = window.innerHeight;
+  renderer.setSize(width, height);
+  camera.aspect = width / height;
+  // Keep the whole horse in frame on narrow screens by widening the vertical field of view.
+  const verticalTan = Math.max(Math.tan(THREE.MathUtils.degToRad(17.5)), 0.27 / camera.aspect);
+  camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(verticalTan));
+  camera.updateProjectionMatrix();
+}
+window.addEventListener('resize', resize);
+resize();
+
+let lastTime = null;
+function frame(now) {
+  const dt = lastTime === null ? 0 : Math.min(0.05, Math.max(0, (now - lastTime) / 1000));
+  lastTime = now;
+  elapsed += dt;
+  updateGait(dt);
+  updateExpression(dt);
+  settleOnGround();
+  scrollGround(dt);
+  controls.update();
+  updateHover();
+  renderer.render(scene, camera);
+}
+renderer.setAnimationLoop(frame);
+</script>
+</body>
+</html>
