@@ -1,0 +1,1157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Horse – interactive 3D (Three.js)</title>
+<style>
+  :root { --glass: rgba(16, 20, 24, .74); --line: rgba(255, 255, 255, .18); --ink: #f4f6f7; --muted: #cdd4d8; --accent: #f2b45f; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #9fbbd2; color: var(--ink);
+    font: 15px/1.4 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  #app, #app canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  header#title { position: fixed; top: 18px; left: 22px; padding: 12px 16px; border-radius: 12px; background: var(--glass);
+    border: 1px solid var(--line); backdrop-filter: blur(8px); pointer-events: none; }
+  header#title h1 { margin: 0; font-size: 22px; letter-spacing: .04em; }
+  header#title p { margin: 2px 0 0; color: var(--muted); font-size: 13px; }
+  #hint { position: fixed; top: 18px; right: 22px; padding: 8px 14px; border-radius: 999px; background: var(--glass);
+    border: 1px solid var(--line); backdrop-filter: blur(8px); font-size: 13px; color: var(--muted); pointer-events: none; }
+  #panel { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); width: min(960px, calc(100% - 24px));
+    display: flex; flex-wrap: wrap; gap: 14px 26px; align-items: flex-end; justify-content: center;
+    padding: 14px 18px; border-radius: 16px; background: var(--glass); border: 1px solid var(--line); backdrop-filter: blur(10px); }
+  #panel h2 { margin: 0 0 6px; font-size: 11px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+  .seg { display: flex; gap: 4px; }
+  button { font: inherit; color: var(--ink); cursor: pointer; }
+  .seg button { min-height: 44px; min-width: 64px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--line); background: rgba(255,255,255,.07); }
+  .seg button:hover { background: rgba(255,255,255,.16); }
+  .seg button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #1b1408; font-weight: 600; }
+  .swatches { display: flex; gap: 8px; }
+  .swatches button { width: 44px; height: 44px; border-radius: 50%; border: 2px solid var(--line); padding: 0; }
+  .swatches button[aria-pressed="true"] { border-color: #fff; box-shadow: 0 0 0 3px var(--accent); }
+  input[type=range] { width: 170px; height: 44px; accent-color: var(--accent); margin: 0; }
+  output { color: var(--accent); font-weight: 600; letter-spacing: 0; text-transform: none; margin-left: 6px; }
+  .check { display: flex; align-items: center; gap: 8px; min-height: 44px; cursor: pointer; }
+  .check input { width: 20px; height: 20px; accent-color: var(--accent); }
+  button:focus-visible, input:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+  #loading { position: fixed; inset: 0; display: grid; place-items: center; background: #9fbbd2; color: #12202c; font-size: 18px;
+    transition: opacity .6s; }
+  #loading.done { opacity: 0; pointer-events: none; }
+  #error { position: fixed; inset: auto 20px 120px 20px; padding: 14px 18px; border-radius: 12px; background: #5a1616; color: #fff; display: none; }
+  @media (max-width: 640px) { #hint { display: none; } .seg button { min-width: 52px; padding: 0 8px; } }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+<div id="app"></div>
+<header id="title"><h1>EQUUS</h1><p>Procedural horse · Three.js</p></header>
+<div id="hint">Drag to orbit · scroll to zoom · click the horse</div>
+<main id="panel" aria-label="Horse controls">
+  <section>
+    <h2>Movement</h2>
+    <div class="seg" id="gaits" role="group" aria-label="Gait">
+      <button type="button" data-gait="stand" aria-pressed="true">Stand</button>
+      <button type="button" data-gait="graze" aria-pressed="false">Graze</button>
+      <button type="button" data-gait="walk" aria-pressed="false">Walk</button>
+      <button type="button" data-gait="trot" aria-pressed="false">Trot</button>
+      <button type="button" data-gait="canter" aria-pressed="false">Canter</button>
+    </div>
+  </section>
+  <section>
+    <h2>Coat</h2>
+    <div class="swatches" id="coats" role="group" aria-label="Coat colour"></div>
+  </section>
+  <section>
+    <h2>Speed<output id="speedOut" for="speed">1.0×</output></h2>
+    <input type="range" id="speed" min="0.6" max="1.4" step="0.05" value="1" aria-label="Gait speed">
+  </section>
+  <section>
+    <label class="check"><input type="checkbox" id="watch" checked> Horse watches me</label>
+  </section>
+</main>
+<div id="loading" role="status">Saddling up…</div>
+<div id="error" role="alert"></div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+const { Vector3, Color, MathUtils } = THREE;
+const TAU = Math.PI * 2;
+const clamp = MathUtils.clamp;
+const lerp = MathUtils.lerp;
+const sstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+const damp = (cur, target, rate, dt) => cur + (target - cur) * (1 - Math.exp(-rate * dt));
+const frac = x => x - Math.floor(x);
+const smoother = s => s * s * s * (s * (s * 6 - 15) + 10);
+
+function mulberry32(seed) {
+  return () => {
+    seed = (seed + 0x6D2B79F5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/* ---------- noise ---------- */
+function hash3(x, y, z) {
+  let h = Math.imul(x | 0, 374761393) ^ Math.imul(y | 0, 668265263) ^ Math.imul(z | 0, 1274126177);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  h ^= h >>> 16;
+  return (h >>> 0) / 4294967295;
+}
+function vnoise(x, y, z) {
+  const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z);
+  const xf = x - xi, yf = y - yi, zf = z - zi;
+  const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf), w = zf * zf * (3 - 2 * zf);
+  const l = (a, b, t) => a + (b - a) * t;
+  return l(
+    l(l(hash3(xi, yi, zi), hash3(xi + 1, yi, zi), u), l(hash3(xi, yi + 1, zi), hash3(xi + 1, yi + 1, zi), u), v),
+    l(l(hash3(xi, yi, zi + 1), hash3(xi + 1, yi, zi + 1), u), l(hash3(xi, yi + 1, zi + 1), hash3(xi + 1, yi + 1, zi + 1), u), v),
+    w);
+}
+function fbm(x, y, z) {
+  return (vnoise(x, y, z) * 0.5 + vnoise(x * 2, y * 2, z * 2) * 0.25 + vnoise(x * 4, y * 4, z * 4) * 0.125) / 0.875;
+}
+function worley(x, y, z) {
+  const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z);
+  let best = 9;
+  for (let dz = -1; dz <= 1; dz++) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+    const cx = xi + dx, cy = yi + dy, cz = zi + dz;
+    const fx = cx + hash3(cx + 101, cy, cz), fy = cy + hash3(cx, cy + 57, cz), fz = cz + hash3(cx, cy, cz + 13);
+    const d = (x - fx) ** 2 + (y - fy) ** 2 + (z - fz) ** 2;
+    if (d < best) best = d;
+  }
+  return Math.sqrt(best);
+}
+
+/* ---------- monotone cubic profile through [t, value] keys ---------- */
+function keyed(keys) {
+  const n = keys.length, xs = keys.map(k => k[0]), ys = keys.map(k => k[1]);
+  const d = [], m = new Array(n).fill(0);
+  for (let i = 0; i < n - 1; i++) d[i] = (ys[i + 1] - ys[i]) / (xs[i + 1] - xs[i]);
+  for (let i = 1; i < n - 1; i++) m[i] = d[i - 1] * d[i] <= 0 ? 0 : 2 * d[i - 1] * d[i] / (d[i - 1] + d[i]);
+  m[0] = Math.abs(ys[0]) < 1e-6 ? 2.2 * d[0] : d[0];
+  m[n - 1] = Math.abs(ys[n - 1]) < 1e-6 ? 2.2 * d[n - 2] : d[n - 2];
+  return t => {
+    if (t <= xs[0]) return ys[0];
+    if (t >= xs[n - 1]) return ys[n - 1];
+    let i = 0;
+    while (t > xs[i + 1]) i++;
+    const h = xs[i + 1] - xs[i], s = (t - xs[i]) / h, s2 = s * s, s3 = s2 * s;
+    return (2 * s3 - 3 * s2 + 1) * ys[i] + (s3 - 2 * s2 + s) * h * m[i] + (-2 * s3 + 3 * s2) * ys[i + 1] + (s3 - s2) * h * m[i + 1];
+  };
+}
+
+/* ---------- lofted tubes with asymmetric super-elliptical sections ---------- */
+const ringT = u => 0.5 - 0.5 * Math.cos(Math.PI * u);
+const spow = (x, e) => Math.sign(x) * Math.pow(Math.abs(x), e);
+function capFactor(t, cap) {
+  let f = 1;
+  if (cap[0] > 0 && t < cap[0]) { const x = 1 - t / cap[0]; f = Math.sqrt(Math.max(0, 1 - x * x)); }
+  if (cap[1] > 0 && t > 1 - cap[1]) { const x = 1 - (1 - t) / cap[1]; f = Math.min(f, Math.sqrt(Math.max(0, 1 - x * x))); }
+  return f;
+}
+
+function createLoft(o) {
+  const R = o.rings, S = o.radial, n = (R + 1) * (S + 1);
+  o.exp = o.exp || 2.3;
+  o.cap = o.cap || [0, 0];
+  o.cs = Array.from({ length: S + 1 }, (_, j) => {
+    const a = TAU * j / S;
+    return [spow(Math.cos(a), 2 / o.exp), spow(Math.sin(a), 2 / o.exp), Math.sin(a) >= 0];
+  });
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * 3).fill(1), 3));
+  const uv = new Float32Array(n * 2), idx = [];
+  for (let i = 0; i <= R; i++) for (let j = 0; j <= S; j++) {
+    const k = i * (S + 1) + j;
+    uv[k * 2] = j / S;
+    uv[k * 2 + 1] = ringT(i / R);
+  }
+  for (let i = 0; i < R; i++) for (let j = 0; j < S; j++) {
+    const a = i * (S + 1) + j, b = a + 1, c = a + S + 1, d = c + 1;
+    idx.push(a, b, c, b, d, c);
+  }
+  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  geo.setIndex(idx);
+  updateLoft(geo, o);
+  return geo;
+}
+
+const _lp = new Vector3(), _lt = new Vector3(), _ls = new Vector3(), _lu = new Vector3(), _lr = new Vector3();
+function frameAt(curve, t, p, side, up) {
+  curve.getPointAt(t, p);
+  curve.getTangentAt(t, _lt);
+  _lr.set(0, 1, 0);
+  side.crossVectors(_lr, _lt);
+  if (side.lengthSq() < 1e-4) { _lr.set(0, 0, 1); side.crossVectors(_lr, _lt); }
+  side.normalize();
+  up.crossVectors(_lt, side);
+}
+
+function updateLoft(geo, o) {
+  const { curve, rings: R, radial: S, rx, up, down, cap } = o;
+  if (curve.updateArcLengths) curve.updateArcLengths();
+  const P = geo.attributes.position.array;
+  for (let i = 0; i <= R; i++) {
+    const t = ringT(i / R);
+    frameAt(curve, t, _lp, _ls, _lu);
+    let a = rx(t), b = up(t), c = down(t);
+    const f = capFactor(t, cap);
+    a *= f; b *= f; c *= f;
+    for (let j = 0; j <= S; j++) {
+      const cs = o.cs[j], ry = cs[2] ? b : c, k = (i * (S + 1) + j) * 3;
+      const sx = a * cs[0], uy = ry * cs[1];
+      P[k] = _lp.x + _ls.x * sx + _lu.x * uy;
+      P[k + 1] = _lp.y + _ls.y * sx + _lu.y * uy;
+      P[k + 2] = _lp.z + _ls.z * sx + _lu.z * uy;
+    }
+  }
+  geo.attributes.position.needsUpdate = true;
+  geo.computeVertexNormals();
+  const N = geo.attributes.normal.array;
+  for (let i = 0; i <= R; i++) {
+    const k0 = i * (S + 1) * 3, k1 = k0 + S * 3;
+    let x = N[k0] + N[k1], y = N[k0 + 1] + N[k1 + 1], z = N[k0 + 2] + N[k1 + 2];
+    const l = Math.hypot(x, y, z) || 1;
+    x /= l; y /= l; z /= l;
+    N[k0] = N[k1] = x; N[k0 + 1] = N[k1 + 1] = y; N[k0 + 2] = N[k1 + 2] = z;
+  }
+  geo.attributes.normal.needsUpdate = true;
+  geo.computeBoundingSphere();
+}
+
+/** Straight tapered limb segment hanging along -Y; "up" = forward (+Z), "down" = backward (-Z). */
+function segmentGeometry(L, rxK, fK, bK, { rings = 14, radial = 16, cap = [0.06, 0.06] } = {}) {
+  const curve = new THREE.LineCurve3(new Vector3(0, 0, 0), new Vector3(0, -L, 0));
+  return createLoft({ curve, rings, radial, rx: keyed(rxK), up: keyed(fK), down: keyed(bK), exp: 2.2, cap });
+}
+
+function blobGeometry(rx, ry, rz, at = [0, 0, 0], seg = [22, 16]) {
+  const g = new THREE.SphereGeometry(1, seg[0], seg[1]);
+  g.scale(rx, ry, rz);
+  g.translate(at[0], at[1], at[2]);
+  g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 3).fill(1), 3));
+  return g;
+}
+
+/* ---------- hair: thin triangular prisms following animated centre lines ---------- */
+class Hair {
+  constructor(count, pts, radius, material) {
+    this.count = count; this.pts = pts; this.radius = radius;
+    this.centre = new Float32Array(count * pts * 3);
+    this.width = new Float32Array(count).fill(1);
+    const vc = count * pts * 3;
+    const geo = this.geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(vc * 3), 3));
+    geo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(vc * 3), 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(vc * 3).fill(1), 3));
+    const idx = [];
+    for (let s = 0; s < count; s++) for (let k = 0; k < pts - 1; k++) for (let e = 0; e < 3; e++) {
+      const base = (s * pts + k) * 3, a = base + e, b = base + (e + 1) % 3, c = a + 3, d = b + 3;
+      idx.push(a, c, b, b, c, d);
+    }
+    geo.setIndex(idx);
+    this.mesh = new THREE.Mesh(geo, material);
+    this.mesh.frustumCulled = false;
+    this.mesh.castShadow = true;
+  }
+  set(s, k, x, y, z) { const i = (s * this.pts + k) * 3; this.centre[i] = x; this.centre[i + 1] = y; this.centre[i + 2] = z; }
+  commit() {
+    const C = this.centre, P = this.geo.attributes.position.array, pts = this.pts;
+    for (let s = 0; s < this.count; s++) for (let k = 0; k < pts; k++) {
+      const ia = (s * pts + Math.max(k - 1, 0)) * 3, ib = (s * pts + Math.min(k + 1, pts - 1)) * 3, i = (s * pts + k) * 3;
+      let tx = C[ib] - C[ia], ty = C[ib + 1] - C[ia + 1], tz = C[ib + 2] - C[ia + 2];
+      let tl = Math.hypot(tx, ty, tz);
+      if (tl < 1e-6) { tx = 0; ty = -1; tz = 0; tl = 1; }
+      tx /= tl; ty /= tl; tz /= tl;
+      const rx = Math.abs(ty) > 0.9 ? 1 : 0, ry = rx ? 0 : 1;
+      let n1x = ty * 0 - tz * ry, n1y = tz * rx - tx * 0, n1z = tx * ry - ty * rx;
+      const nl = Math.hypot(n1x, n1y, n1z) || 1;
+      n1x /= nl; n1y /= nl; n1z /= nl;
+      const n2x = ty * n1z - tz * n1y, n2y = tz * n1x - tx * n1z, n2z = tx * n1y - ty * n1x;
+      const r = this.radius * this.width[s] * (1 - 0.5 * (k / (pts - 1)));
+      for (let e = 0; e < 3; e++) {
+        const ang = e * TAU / 3, ca = Math.cos(ang) * r, sa = Math.sin(ang) * r, v = i * 3 + e * 3;
+        P[v] = C[i] + n1x * ca + n2x * sa;
+        P[v + 1] = C[i + 1] + n1y * ca + n2y * sa;
+        P[v + 2] = C[i + 2] + n1z * ca + n2z * sa;
+      }
+    }
+    this.geo.attributes.position.needsUpdate = true;
+    this.geo.computeVertexNormals();
+  }
+  setColor(s, base, tip, tipAmount) {
+    const A = this.geo.attributes.color.array, pts = this.pts;
+    const c = new Color();
+    for (let k = 0; k < pts; k++) {
+      c.copy(base).lerp(tip, tipAmount * (k / (pts - 1)));
+      for (let e = 0; e < 3; e++) { const v = ((s * pts + k) * 3 + e) * 3; A[v] = c.r; A[v + 1] = c.g; A[v + 2] = c.b; }
+    }
+    this.geo.attributes.color.needsUpdate = true;
+  }
+}
+/* ================= coats ================= */
+// socks order: [left fore, right fore, left hind, right hind]
+const COATS = {
+  bay:      { label: 'Bay',       swatch: '#7b4322', body: '#74401f', belly: '#8a552d', legs: '#16100d', mane: '#120d0a', muzzle: '#2a1f19', hoof: '#2b2521', face: 'blaze', socks: [0, 0, 0.32, 0.5], pattern: 'solid', earTip: true },
+  chestnut: { label: 'Chestnut',  swatch: '#a04d1d', body: '#9a481b', belly: '#ae5f2b', legs: '#9a481b', mane: '#c58a48', muzzle: '#5a3320', hoof: '#6b5848', face: 'star',  socks: [0.3, 0, 0, 0.3], pattern: 'solid' },
+  black:    { label: 'Black',     swatch: '#1b191d', body: '#19171b', belly: '#232026', legs: '#19171b', mane: '#0b0a0c', muzzle: '#2a2428', hoof: '#26221f', face: 'star',  socks: [0, 0, 0, 0], pattern: 'solid' },
+  palomino: { label: 'Palomino',  swatch: '#d6a24d', body: '#d19b47', belly: '#e0b565', legs: '#d19b47', mane: '#f0e3c4', muzzle: '#8d6a52', hoof: '#8a7a67', face: 'blaze', socks: [0, 0, 0, 0], pattern: 'solid' },
+  grey:     { label: 'Dapple grey', swatch: '#9aa0a7', body: '#8d939a', belly: '#a5abb1', legs: '#6c727a', mane: '#c6cbd0', muzzle: '#4d4f53', hoof: '#4b4745', face: 'none', socks: [0, 0, 0, 0], pattern: 'dapple' },
+  pinto:    { label: 'Pinto',     swatch: '#e9e1d4', body: '#6b3a1c', belly: '#7c4a28', legs: '#6b3a1c', mane: '#2a1a12', muzzle: '#5b4636', hoof: '#3a312b', face: 'blaze', socks: [0.3, 0.4, 0.3, 0.4], pattern: 'pinto' },
+};
+
+const paintJobs = [];
+const hairJobs = [];
+let currentCoat = 'bay';
+
+function paintable(mesh, part, extra = {}) {
+  paintJobs.push({ geo: mesh.geometry, part, origin: new Vector3(), leg: 0, g0: 0, g1: 0, fade: null, belly: false, ...extra });
+  return mesh;
+}
+
+const _col = new Color();
+function furBase(out, K, coat, x, y, z) {
+  out.copy(K.body);
+  if (coat.pattern === 'dapple') {
+    out.multiplyScalar(1.12 - 0.3 * sstep(0.12, 0.46, worley(x * 13, y * 13, z * 13)));
+  } else if (coat.pattern === 'pinto') {
+    out.lerp(K.white, sstep(0.52, 0.58, fbm(x * 1.9 + 11, y * 1.9 + 3, z * 1.9 + 5)));
+  }
+  out.multiplyScalar(1 + (fbm(x * 4 + 3, y * 4 + 9, z * 4 + 1) - 0.5) * 0.2);
+  out.multiplyScalar(1 + (vnoise(x * 35, y * 35, z * 35) - 0.5) * 0.07);
+  return out;
+}
+
+function paintVertex(out, job, coat, K, lx, ly, lz, u, v) {
+  const x = lx + job.origin.x, y = ly + job.origin.y, z = lz + job.origin.z;
+  switch (job.part) {
+    case 'torso': case 'neck': case 'blob': {
+      furBase(out, K, coat, x, y, z);
+      if (job.belly) { const b = clamp(-Math.sin(u * TAU), 0, 1); out.lerp(K.belly, b * b * 0.9); }
+      break;
+    }
+    case 'head': {
+      furBase(out, K, coat, x, y, z);
+      out.lerp(K.muzzle, sstep(0.7, 0.92, v) * 0.92);
+      const top = sstep(0.2, 0.6, Math.sin(u * TAU)), ax = Math.abs(lx);
+      let m = 0;
+      if (coat.face === 'blaze') m = sstep(0.03 + 0.012 * sstep(0.1, 0.5, lz), 0.012, ax) * sstep(0.08, 0.16, lz) * sstep(0.585, 0.5, lz);
+      else if (coat.face === 'star') m = sstep(0.026, 0.012, Math.hypot(ax, (lz - 0.12) * 0.8));
+      out.lerp(K.white, m * top);
+      break;
+    }
+    case 'upper': {
+      furBase(out, K, coat, x, y, z);
+      if (job.fade) out.lerp(K.legs, sstep(job.fade[0], job.fade[1], v));
+      break;
+    }
+    case 'lower': case 'joint': {
+      out.copy(K.legs).multiplyScalar(1 + (vnoise(x * 30, y * 30, z * 30) - 0.5) * 0.08);
+      const g = job.g0 + v * (job.g1 - job.g0), sock = coat.socks[job.leg];
+      if (sock > 0) {
+        const edge = 1 - sock + (vnoise(x * 45, y * 45, z * 45) - 0.5) * 0.12;
+        out.lerp(K.white, sstep(edge - 0.04, edge + 0.04, g));
+      }
+      break;
+    }
+    case 'hoof': {
+      out.copy(K.hoof);
+      if (coat.socks[job.leg] > 0.05) out.lerp(K.hoofLight, 0.85);
+      out.multiplyScalar(0.9 + 0.1 * Math.sin(u * TAU * 18));
+      break;
+    }
+    case 'ear': {
+      furBase(out, K, coat, x, y, z);
+      if (coat.earTip) out.lerp(K.mane, sstep(0.7, 1, v));
+      break;
+    }
+    case 'dock': {
+      furBase(out, K, coat, x, y, z);
+      out.lerp(K.mane, sstep(0.3, 0.9, v));
+      break;
+    }
+  }
+}
+
+function applyCoat(name) {
+  const coat = COATS[name];
+  currentCoat = name;
+  const K = {
+    body: new Color(coat.body), belly: new Color(coat.belly), legs: new Color(coat.legs), mane: new Color(coat.mane),
+    muzzle: new Color(coat.muzzle), hoof: new Color(coat.hoof), hoofLight: new Color('#b0a38d'), white: new Color('#f0eae0'),
+  };
+  for (const job of paintJobs) {
+    const g = job.geo, P = g.attributes.position, U = g.attributes.uv, C = g.attributes.color;
+    for (let i = 0; i < P.count; i++) {
+      paintVertex(_col, job, coat, K, P.getX(i), P.getY(i), P.getZ(i), U.getX(i), U.getY(i));
+      C.setXYZ(i, _col.r, _col.g, _col.b);
+    }
+    C.needsUpdate = true;
+  }
+  const tip = K.mane.clone().lerp(new Color('#ffffff'), name === 'palomino' || name === 'chestnut' ? 0.3 : 0.08);
+  for (const job of hairJobs) {
+    const rnd = mulberry32(job.seed);
+    for (let s = 0; s < job.hair.count; s++) {
+      const base = K.mane.clone().multiplyScalar(0.8 + rnd() * 0.4);
+      if (name === 'pinto' && job.kind === 'mane' && rnd() < 0.35) base.lerp(K.white, 0.9);
+      job.hair.setColor(s, base, tip, job.kind === 'tail' ? 0.25 : 0.4);
+    }
+  }
+}
+/* ================= model ================= */
+const PIVOT_Y = 1.15;
+const NECK_BASE = new Vector3(0, 1.25, 0.52);
+const NECK_LEN = 0.82;
+// pastern/hoof constants (metres): sole centre -> coronet -> fetlock
+const HOOF_H = 0.085, HOOF_BACK = 0.04, PAST_UP = 0.098, PAST_BACK = 0.069, PAST_LEN = Math.hypot(PAST_UP, PAST_BACK);
+const FORE = { isFore: true, sx: 0.19, sy: 1.10, sz: 0.60, kx: 0.15, zc: 0.52, L1: 0.42, L2: 0.48, Lc: 0.30, pole: new Vector3(0, 0, -1) };
+const HIND = { isFore: false, sx: 0.19, sy: 1.12, sz: -0.58, kx: 0.17, zc: -0.70, L1: 0.46, L2: 0.48, Lc: 0.33, pole: new Vector3(0, 0, 1) };
+FORE.kneeUp = FORE.Lc + PAST_UP + HOOF_H;
+HIND.kneeUp = HIND.Lc + PAST_UP + HOOF_H;
+
+function makeEyeTexture() {
+  const c = document.createElement('canvas');
+  c.width = 512; c.height = 256;
+  const g = c.getContext('2d');
+  g.fillStyle = '#1a0e08';
+  g.fillRect(0, 0, 512, 256);
+  const grd = g.createRadialGradient(256, 128, 6, 256, 128, 56);
+  grd.addColorStop(0, '#8a5622'); grd.addColorStop(0.65, '#4f2b0e'); grd.addColorStop(1, '#1a0e08');
+  g.fillStyle = grd;
+  g.beginPath(); g.arc(256, 128, 56, 0, TAU); g.fill();
+  g.fillStyle = '#050302';
+  g.beginPath(); g.ellipse(256, 128, 30, 12, 0, 0, TAU); g.fill();
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+function buildHorse() {
+  const root = new THREE.Group();
+  const pivot = new THREE.Group();
+  pivot.position.y = PIVOT_Y;
+  root.add(pivot);
+  const body = new THREE.Group();
+  body.position.y = -PIVOT_Y;
+  pivot.add(body);
+
+  const coatMat = new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.6, sheen: 1, sheenRoughness: 0.55, sheenColor: new Color('#6c645a') });
+  const hoofMat = new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.45, clearcoat: 0.5, clearcoatRoughness: 0.35 });
+  const hairMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.72, side: THREE.DoubleSide });
+  const darkMat = new THREE.MeshStandardMaterial({ color: '#150b09', roughness: 0.55 });
+  const eyeMat = new THREE.MeshPhysicalMaterial({ map: makeEyeTexture(), roughness: 0.08, clearcoat: 1, clearcoatRoughness: 0.03 });
+
+  const mesh = (geo, mat, parent, part, extra) => {
+    const m = new THREE.Mesh(geo, mat);
+    m.castShadow = true; m.receiveShadow = true;
+    parent.add(m);
+    if (part) paintable(m, part, extra);
+    return m;
+  };
+
+  /* --- torso --- */
+  const torsoCurve = new THREE.CatmullRomCurve3([
+    new Vector3(0, 1.12 - PIVOT_Y, 0.86), new Vector3(0, 1.16 - PIVOT_Y, 0.64), new Vector3(0, 1.18 - PIVOT_Y, 0.30),
+    new Vector3(0, 1.17 - PIVOT_Y, 0.0), new Vector3(0, 1.18 - PIVOT_Y, -0.30), new Vector3(0, 1.20 - PIVOT_Y, -0.60),
+    new Vector3(0, 1.12 - PIVOT_Y, -0.84)], false, 'centripetal');
+  const torsoGeo = createLoft({
+    curve: torsoCurve, rings: 44, radial: 30, exp: 2.4,
+    rx: keyed([[0, 0], [0.012, 0.09], [0.04, 0.165], [0.1, 0.215], [0.2, 0.24], [0.33, 0.25], [0.5, 0.265], [0.68, 0.26], [0.82, 0.265], [0.92, 0.235], [0.975, 0.14], [1, 0]]),
+    up: keyed([[0, 0], [0.012, 0.12], [0.04, 0.24], [0.1, 0.33], [0.18, 0.385], [0.24, 0.385], [0.33, 0.36], [0.5, 0.33], [0.68, 0.335], [0.82, 0.345], [0.92, 0.30], [0.975, 0.2], [1, 0]]),
+    down: keyed([[0, 0], [0.012, 0.1], [0.04, 0.22], [0.1, 0.30], [0.2, 0.34], [0.33, 0.355], [0.5, 0.36], [0.62, 0.34], [0.72, 0.285], [0.82, 0.24], [0.92, 0.2], [0.975, 0.14], [1, 0]]),
+  });
+  const torso = mesh(torsoGeo, coatMat, body, 'torso', { origin: new Vector3(0, PIVOT_Y, 0), belly: true });
+  torso.position.y = PIVOT_Y;
+  for (const s of [1, -1]) {
+    mesh(blobGeometry(0.15, 0.2, 0.26, [s * 0.17, 1.22, -0.60]), coatMat, body, 'blob');
+    mesh(blobGeometry(0.08, 0.22, 0.2, [s * 0.2, 1.22, 0.52]), coatMat, body, 'blob');
+  }
+
+  /* --- neck (re-lofted every frame) --- */
+  const neckCurve = new THREE.CubicBezierCurve3(new Vector3(), new Vector3(), new Vector3(), new Vector3());
+  const neckOpts = {
+    curve: neckCurve, rings: 30, radial: 24, exp: 2.3,
+    rx: keyed([[0, 0], [0.02, 0.17], [0.2, 0.16], [0.5, 0.125], [0.8, 0.1], [0.95, 0.09], [1, 0]]),
+    up: keyed([[0, 0], [0.02, 0.3], [0.15, 0.31], [0.4, 0.22], [0.7, 0.15], [0.92, 0.12], [1, 0]]),
+    down: keyed([[0, 0], [0.02, 0.28], [0.15, 0.26], [0.4, 0.2], [0.7, 0.14], [0.92, 0.115], [1, 0]]),
+  };
+  neckCurve.v0.copy(NECK_BASE); neckCurve.v1.set(0, 1.55, 0.7); neckCurve.v2.set(0, 1.7, 0.9); neckCurve.v3.set(0, 1.78, 1.15);
+  const neckGeo = createLoft(neckOpts);
+  const neck = mesh(neckGeo, coatMat, body, 'neck');
+  neck.frustumCulled = false;
+
+  /* --- head --- */
+  const head = new THREE.Group();
+  body.add(head);
+  const headCurve = new THREE.CatmullRomCurve3([
+    new Vector3(0, 0, -0.045), new Vector3(0, 0, 0.12), new Vector3(0, -0.025, 0.30), new Vector3(0, -0.055, 0.50), new Vector3(0, -0.065, 0.585)]);
+  const headGeo = createLoft({
+    curve: headCurve, rings: 32, radial: 24, exp: 2.3,
+    rx: keyed([[0, 0], [0.02, 0.06], [0.1, 0.09], [0.25, 0.1], [0.4, 0.088], [0.6, 0.062], [0.8, 0.052], [0.93, 0.054], [0.985, 0.04], [1, 0]]),
+    up: keyed([[0, 0], [0.02, 0.09], [0.12, 0.11], [0.3, 0.085], [0.5, 0.062], [0.7, 0.05], [0.9, 0.05], [0.985, 0.035], [1, 0]]),
+    down: keyed([[0, 0], [0.02, 0.1], [0.12, 0.15], [0.25, 0.16], [0.38, 0.12], [0.55, 0.075], [0.75, 0.055], [0.9, 0.05], [0.985, 0.035], [1, 0]]),
+  });
+  mesh(headGeo, coatMat, head, 'head', { origin: new Vector3(0, 1.5, 1.0) });
+
+  const ears = [], eyes = [], lids = [], nostrils = [];
+  const earGeoOpts = (L) => ({
+    curve: new THREE.LineCurve3(new Vector3(), new Vector3(0, L, 0)), rings: 14, radial: 14, exp: 2,
+    rx: keyed([[0, 0.03], [0.06, 0.034], [0.35, 0.036], [0.75, 0.022], [1, 0]]),
+    up: keyed([[0, 0.02], [0.06, 0.022], [0.4, 0.02], [0.75, 0.012], [1, 0]]),
+    down: keyed([[0, 0.02], [0.06, 0.02], [0.4, 0.016], [0.75, 0.011], [1, 0]]),
+    cap: [0.05, 0],
+  });
+  for (const s of [1, -1]) {
+    const pivotEar = new THREE.Group();
+    pivotEar.position.set(s * 0.052, 0.085, -0.01);
+    head.add(pivotEar);
+    mesh(createLoft(earGeoOpts(0.17)), coatMat, pivotEar, 'ear', { origin: new Vector3(s * 2, 0, 0) });
+    ears.push({ g: pivotEar, side: s });
+
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.021, 24, 16), eyeMat);
+    eye.position.set(s * 0.094, 0.03, 0.14);
+    eye.rotation.y = s > 0 ? 0 : Math.PI;
+    head.add(eye);
+    eyes.push(eye);
+    mesh(blobGeometry(0.022, 0.03, 0.036, [s * 0.082, 0.04, 0.14]), coatMat, head, 'blob', { origin: new Vector3(0, 1.5, 1.0) });
+    const lid = mesh(blobGeometry(0.0235, 0.0235, 0.0235), coatMat, head, 'blob', { origin: new Vector3(0, 1.5, 1.0) });
+    lid.userData.baseY = eye.position.y;
+    lid.position.copy(eye.position);
+    lid.visible = false;
+    lids.push(lid);
+
+    const nostril = new THREE.Mesh(new THREE.SphereGeometry(1, 14, 10), darkMat);
+    nostril.position.set(s * 0.032, -0.043, 0.574);
+    nostril.scale.set(0.013, 0.02, 0.009);
+    nostril.rotation.set(0.25, -s * 0.3, 0);
+    head.add(nostril);
+    nostrils.push(nostril);
+  }
+
+  /* --- tail dock --- */
+  const dockCurve = new THREE.CatmullRomCurve3([new Vector3(0, 1.46, -0.74), new Vector3(0, 1.45, -0.9), new Vector3(0, 1.4, -1.0)]);
+  mesh(createLoft({
+    curve: dockCurve, rings: 12, radial: 14, exp: 2,
+    rx: keyed([[0, 0.05], [1, 0.03]]), up: keyed([[0, 0.05], [1, 0.03]]), down: keyed([[0, 0.05], [1, 0.03]]), cap: [0, 0.2],
+  }), coatMat, body, 'dock');
+
+  /* --- hair --- */
+  const mane = new Hair(70, 9, 0.0065, hairMat);
+  const forelock = new Hair(12, 7, 0.0055, hairMat);
+  const tail = new Hair(120, 11, 0.0085, hairMat);
+  body.add(mane.mesh, tail.mesh);
+  head.add(forelock.mesh);
+  hairJobs.push({ hair: mane, kind: 'mane', seed: 11 }, { hair: forelock, kind: 'mane', seed: 23 }, { hair: tail, kind: 'tail', seed: 37 });
+
+  /* --- legs --- */
+  const legs = [];
+  const makeLeg = (idx, cfg, side) => {
+    const o = new Vector3(idx * 3.1, 0.5, idx * 1.7);
+    const leg = { idx, cfg, side, isFore: cfg.isFore, S: new Vector3(side * cfg.sx, cfg.sy, cfg.sz), zc: cfg.zc, kx: side * cfg.kx,
+      E: new Vector3(), K: new Vector3(), F: new Vector3(), C: new Vector3(), H: new Vector3() };
+    const fore = cfg.isFore;
+    const upperGeo = fore
+      ? segmentGeometry(cfg.L1, [[0, 0.115], [0.4, 0.095], [1, 0.065]], [[0, 0.12], [0.4, 0.1], [1, 0.06]], [[0, 0.13], [0.5, 0.1], [1, 0.07]])
+      : segmentGeometry(cfg.L1, [[0, 0.15], [0.3, 0.15], [1, 0.082]], [[0, 0.15], [0.4, 0.12], [1, 0.078]], [[0, 0.19], [0.35, 0.17], [1, 0.09]]);
+    const lowerGeo = fore
+      ? segmentGeometry(cfg.L2, [[0, 0.07], [0.2, 0.072], [1, 0.043]], [[0, 0.075], [0.3, 0.07], [1, 0.042]], [[0, 0.085], [0.25, 0.08], [1, 0.044]])
+      : segmentGeometry(cfg.L2, [[0, 0.085], [0.25, 0.092], [1, 0.04]], [[0, 0.08], [0.3, 0.07], [1, 0.04]], [[0, 0.1], [0.3, 0.105], [1, 0.045]]);
+    leg.upper = mesh(upperGeo, coatMat, root, 'upper', { origin: o });
+    leg.lower = mesh(lowerGeo, coatMat, root, 'upper', { origin: o, fade: fore ? [0.55, 1] : [0.5, 1] });
+    leg.cannon = mesh(segmentGeometry(cfg.Lc, [[0, 0.034], [0.5, 0.026], [1, 0.03]], [[0, 0.036], [0.5, 0.027], [1, 0.03]], [[0, 0.042], [0.5, 0.03], [1, 0.034]], { rings: 10, radial: 14, cap: [0.02, 0.02] }),
+      coatMat, root, 'lower', { origin: o, leg: idx, g0: 0, g1: 0.7 });
+    leg.pastern = mesh(segmentGeometry(PAST_LEN, [[0, 0.03], [1, 0.034]], [[0, 0.03], [1, 0.034]], [[0, 0.03], [1, 0.034]], { rings: 6, radial: 12, cap: [0, 0] }),
+      coatMat, root, 'lower', { origin: o, leg: idx, g0: 0.7, g1: 1 });
+    leg.fetlock = mesh(blobGeometry(0.045, 0.042, 0.045, [0, 0, 0], [16, 12]), coatMat, root, 'joint', { origin: o, leg: idx, g0: 0.7, g1: 0.7 });
+    leg.joint = fore
+      ? mesh(blobGeometry(0.05, 0.047, 0.056, [0, 0, 0], [16, 12]), coatMat, root, 'joint', { origin: o, leg: idx, g0: 0, g1: 0 })
+      : mesh(blobGeometry(0.048, 0.07, 0.06, [0, 0.02, -0.02], [16, 12]), coatMat, root, 'joint', { origin: o, leg: idx, g0: 0, g1: 0 });
+    if (!fore) leg.stifle = mesh(blobGeometry(0.075, 0.07, 0.08, [0, 0, 0], [16, 12]), coatMat, root, 'upper', { origin: o });
+    const hoofGeo = createLoft({
+      curve: new THREE.LineCurve3(new Vector3(0, 0, 0), new Vector3(0, HOOF_H, -HOOF_BACK)), rings: 10, radial: 20, exp: 2,
+      rx: keyed([[0, 0.063], [1, 0.05]]), up: keyed([[0, 0.063], [1, 0.05]]), down: keyed([[0, 0.058], [1, 0.046]]), cap: [0.07, 0.06],
+    });
+    leg.hoof = mesh(hoofGeo, hoofMat, root, 'hoof', { leg: idx });
+    legs.push(leg);
+  };
+  makeLeg(0, FORE, 1); makeLeg(1, FORE, -1); makeLeg(2, HIND, 1); makeLeg(3, HIND, -1);
+
+  applyCoat(currentCoat);
+  return { root, pivot, body, torso, neck, neckGeo, neckOpts, neckCurve, head, ears, eyes, lids, nostrils, mane, forelock, tail, legs };
+}
+/* ================= animation ================= */
+// legs: 0 left fore, 1 right fore, 2 left hind, 3 right hind. phase = start of stance (fraction of cycle)
+const GAITS = {
+  walk:   { v: 1.45, f: 0.95, duty: 0.62, lift: 0.06, flex: 0.6,  phase: [0.25, 0.75, 0, 0.5] },
+  trot:   { v: 3.2,  f: 1.45, duty: 0.42, lift: 0.09, flex: 1.0,  phase: [0, 0.5, 0.5, 0] },
+  canter: { v: 4.8,  f: 1.7,  duty: 0.32, lift: 0.11, flex: 1.05, phase: [0.52, 0.30, 0.27, 0] },
+};
+const NECK_POSE = { stand: [0.64, 1.0], walk: [0.56, 1.08], trot: [0.64, 1.0], canter: [0.52, 0.95] };
+const TRACK_R = 9;
+const DOWN = new Vector3(0, -1, 0);
+
+function createAnimator(H) {
+  const st = {
+    t: 0, gait: 'stand', speedScale: 1, watch: true,
+    w: { stand: 1, walk: 0, trot: 0, canter: 0 }, clock: { walk: 0, trot: 0, canter: 0 },
+    angle: 0, speed: 0, np: 0.64, hp: 1.0, yaw: 0, roll: 0, earFwd: 0.25, earSplay: 0.3, flare: 0, breath: 0,
+  };
+  const beh = { blink: -1, nextBlink: 2, flick: [-1, -1], nextFlick: 3, nextLook: 4, lookYaw: 0, nextSwish: 5, swish: 0, swishT: 0,
+    grazeDown: true, grazeTimer: 7, alert: 0 };
+  const rnd = mulberry32(99);
+
+  // per-strand constants for the dynamic hair
+  const maneT = [], maneL = [], maneJ = [];
+  for (let s = 0; s < H.mane.count; s++) {
+    const tk = 0.1 + 0.885 * (s / (H.mane.count - 1)) + (rnd() - 0.5) * 0.01;
+    maneT.push(tk);
+    maneL.push((0.16 + 0.15 * Math.pow(Math.sin(Math.PI * clamp((tk - 0.06) / 0.94, 0, 1)), 0.6)) * (0.85 + rnd() * 0.3));
+    maneJ.push(rnd() * TAU);
+    H.mane.width[s] = 0.85 + rnd() * 0.5;
+  }
+  const tailOx = [], tailOy = [], tailLen = [], tailJ = [];
+  for (let s = 0; s < H.tail.count; s++) {
+    const a = rnd() * TAU, r = Math.sqrt(rnd());
+    tailOx.push(Math.cos(a) * r * 0.035); tailOy.push(Math.sin(a) * r * 0.022);
+    tailLen.push(0.86 + rnd() * 0.16); tailJ.push(rnd() * TAU);
+    H.tail.width[s] = 0.85 + rnd() * 0.6;
+  }
+  const foreX = [], foreOff = [];
+  for (let s = 0; s < H.forelock.count; s++) { foreX.push((rnd() - 0.5) * 0.07); foreOff.push(rnd() * TAU); H.forelock.width[s] = 0.9 + rnd() * 0.5; }
+
+  const _p = new Vector3(), _s = new Vector3(), _u = new Vector3(), _q = new THREE.Quaternion();
+  const _M = new THREE.Matrix4(), _S = new Vector3(), _d = new Vector3(), _pp = new Vector3(), _g = new Vector3();
+  const _dirA = new Vector3(), _dirB = new Vector3(), _end = new Vector3();
+  const axisX = new Vector3(1, 0, 0);
+
+  const dirAt = (pitch, yaw, out) => out.set(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
+  const place = (m, from, to) => {
+    m.position.copy(from);
+    _d.subVectors(to, from);
+    const l = _d.length();
+    if (l > 1e-6) m.quaternion.setFromUnitVectors(DOWN, _d.divideScalar(l));
+  };
+
+  function gaitLegPose(g, leg, clock, out) {
+    const ph = frac(clock - g.phase[leg.idx]);
+    const D = g.v / g.f * g.duty;
+    if (ph < g.duty) { out.kz = leg.zc + D * (0.5 - ph / g.duty); out.ky = 0; out.k = 0; return; }
+    const s = (ph - g.duty) / (1 - g.duty), sn = Math.sin(Math.PI * s);
+    out.kz = leg.zc + D * (-0.5 + smoother(s));
+    out.ky = g.lift * Math.pow(sn, 0.9);
+    out.k = g.flex * sn;
+  }
+
+  function solveLeg(leg, M, kz, ky, kappa) {
+    const cfg = leg.cfg, K = leg.K, E = leg.E, F = leg.F, C = leg.C, H_ = leg.H;
+    _S.copy(leg.S).applyMatrix4(M);
+    K.set(leg.kx, cfg.kneeUp + ky, kz);
+    _d.subVectors(K, _S);
+    const d0 = Math.max(_d.length(), 1e-4), d = Math.min(d0, cfg.L1 + cfg.L2 - 0.004);
+    _d.divideScalar(d0);
+    const a = (cfg.L1 * cfg.L1 - cfg.L2 * cfg.L2 + d * d) / (2 * d);
+    const h = Math.sqrt(Math.max(cfg.L1 * cfg.L1 - a * a, 0));
+    _pp.copy(cfg.pole).addScaledVector(_d, -cfg.pole.dot(_d)).normalize();
+    E.copy(_S).addScaledVector(_d, a).addScaledVector(_pp, h);
+    K.copy(_S).addScaledVector(_d, d);
+
+    const a1 = leg.isFore ? kappa : -0.8 * kappa;
+    const a2 = a1 + (leg.isFore ? 0.35 * kappa : kappa);
+    const rot = (y, z, ang) => { const c = Math.cos(ang), s = Math.sin(ang); return [y * c - z * s, y * s + z * c]; };
+    let r = rot(-cfg.Lc, 0, a1);
+    F.set(K.x, K.y + r[0], K.z + r[1]);
+    r = rot(-PAST_UP, PAST_BACK, a2);
+    C.set(F.x, F.y + r[0], F.z + r[1]);
+    r = rot(-HOOF_H, HOOF_BACK, a2);
+    H_.set(C.x, C.y + r[0], C.z + r[1]);
+
+    place(leg.upper, _S, E);
+    place(leg.lower, E, K);
+    place(leg.cannon, K, F);
+    place(leg.pastern, F, C);
+    leg.joint.position.copy(K);
+    leg.fetlock.position.copy(F);
+    if (leg.stifle) leg.stifle.position.copy(E);
+    leg.hoof.position.copy(H_);
+    leg.hoof.quaternion.setFromAxisAngle(axisX, a2);
+  }
+
+  function updateHair(t, speedFrac, lift) {
+    const { mane, tail, forelock, neckCurve, neckOpts, head } = H;
+    // mane: hangs from the crest onto the right-hand side of the neck
+    for (let s = 0; s < mane.count; s++) {
+      const tk = maneT[s], L = maneL[s];
+      frameAt(neckCurve, tk, _p, _s, _u);
+      const top = neckOpts.up(tk) * 0.99;
+      const rx = _p.x + _u.x * top, ry = _p.y + _u.y * top, rz = _p.z + _u.z * top;
+      for (let k = 0; k < mane.pts; k++) {
+        const sk = k / (mane.pts - 1), out = L * 0.5 * Math.sin(sk * Math.PI * 0.5), fall = L * 0.95 * sk * sk, rise = L * 0.15 * Math.sin(Math.PI * sk);
+        const sway = 0.02 * L * sk * Math.sin(t * 1.8 + tk * 7 + sk * 2.2 + maneJ[s]) + speedFrac * 0.015 * Math.sin(t * 9 + maneJ[s] + sk * 3) * sk;
+        mane.set(s, k,
+          rx - _s.x * out + _u.x * rise + sway,
+          ry - _s.y * out + _u.y * rise - fall + speedFrac * 0.1 * L * sk * sk,
+          rz - _s.z * out + _u.z * rise - speedFrac * 0.35 * L * sk * sk);
+      }
+    }
+    mane.commit();
+
+    // forelock: rests along the face, expressed in head space
+    _q.copy(head.quaternion).invert();
+    _g.set(0, -1, 0).applyQuaternion(_q);
+    _dirA.set(0, -0.17, 1).normalize().lerp(_g, 0.12).normalize();
+    for (let s = 0; s < forelock.count; s++) {
+      const x0 = foreX[s];
+      for (let k = 0; k < forelock.pts; k++) {
+        const sk = k / (forelock.pts - 1), len = 0.2 * sk;
+        forelock.set(s, k,
+          x0 * (1 + 0.8 * sk) + 0.01 * Math.sin(t * 2.2 + foreOff[s] + sk * 3) * sk,
+          0.12 + _dirA.y * len + 0.03 * Math.sin(Math.PI * Math.pow(sk, 0.8)) + 0.012 * sk,
+          0.035 + _dirA.z * len);
+      }
+    }
+    forelock.commit();
+
+    // tail: wave plus occasional swish; streams back and lifts with speed
+    const swish = beh.swish * Math.sin(beh.swishT * 11);
+    for (let s = 0; s < tail.count; s++) {
+      for (let k = 0; k < tail.pts; k++) {
+        const sp = (k / (tail.pts - 1)) * tailLen[s], sp15 = Math.pow(sp, 1.5);
+        const wave = (0.04 + 0.05 * speedFrac) * Math.sin(t * 1.4 + sp * 3.2 + tailJ[s] * 0.1) * sp15 + swish * 0.3 * sp15 * Math.sin(-sp * 4 + tailJ[s] * 0.05);
+        tail.set(s, k,
+          tailOx[s] * (1 + 0.5 * sp) + wave,
+          1.41 + tailOy[s] + (0.22 + 0.35 * lift) * sp - sp * sp,
+          -0.97 - (0.2 + 0.4 * lift) * sp - speedFrac * 0.3 * sp * sp + 0.015 * Math.sin(t * 2 + tailJ[s] + sp * 4) * sp);
+      }
+    }
+    tail.commit();
+  }
+
+  const pose = { kz: 0, ky: 0, k: 0 }, acc = { kz: 0, ky: 0, k: 0 };
+
+  function update(dt, camPos) {
+    dt = Math.min(dt, 0.05);
+    st.t += dt;
+    const t = st.t;
+
+    /* gait blending */
+    const target = st.gait === 'graze' ? 'stand' : st.gait;
+    for (const k in st.w) st.w[k] = damp(st.w[k], k === target ? 1 : 0, 3.2, dt);
+    let v = 0;
+    for (const k of ['walk', 'trot', 'canter']) {
+      const g = GAITS[k];
+      st.clock[k] = frac(st.clock[k] + dt * g.f * st.speedScale);
+      v += st.w[k] * g.v;
+    }
+    v *= st.speedScale;
+    st.speed = v;
+    const speedFrac = clamp(v / 4.8, 0, 1.2);
+
+    /* path around the track (left hand, so the left side is the inside) */
+    st.angle += v / TRACK_R * dt;
+    H.root.position.set(TRACK_R * Math.sin(st.angle), 0, TRACK_R * Math.cos(st.angle));
+    H.root.rotation.y = st.angle + Math.PI / 2;
+
+    /* body motion */
+    const w = st.w, cw = st.clock.walk, ct = st.clock.trot, cc = st.clock.canter;
+    const bob = w.walk * -0.010 * Math.cos(4 * Math.PI * (cw - 0.1)) + w.trot * -0.03 * Math.cos(4 * Math.PI * (ct - 0.21)) + w.canter * -0.045 * Math.cos(TAU * (cc - 0.4));
+    const pitch = w.walk * 0.012 * Math.sin(TAU * cw) + w.trot * 0.012 * Math.sin(4 * Math.PI * ct) + w.canter * 0.045 * Math.sin(TAU * (cc - 0.15));
+    const lean = 0.5 * Math.atan(v * v / (9.81 * TRACK_R));
+    const roll = w.walk * 0.02 * Math.sin(TAU * cw) + w.trot * 0.012 * Math.sin(4 * Math.PI * ct) - lean;
+    st.breath = Math.sin(t * 1.5) * (1 - 0.5 * speedFrac);
+    H.pivot.position.set(0, PIVOT_Y + bob, 0);
+    H.pivot.rotation.set(pitch, 0, roll);
+    H.torso.scale.set(1 + 0.004 * st.breath, 1 + 0.008 * st.breath, 1);
+    H.pivot.updateMatrix();
+    H.body.updateMatrix();
+    _M.multiplyMatrices(H.pivot.matrix, H.body.matrix);
+
+    /* behaviours */
+    beh.nextBlink -= dt;
+    if (beh.nextBlink <= 0) { beh.blink = 0; beh.nextBlink = 2.5 + Math.random() * 4; }
+    if (beh.blink >= 0) { beh.blink += dt / 0.2; if (beh.blink >= 1) beh.blink = -1; }
+    beh.nextFlick -= dt;
+    if (beh.nextFlick <= 0) { beh.flick[Math.random() < 0.5 ? 0 : 1] = 0; beh.nextFlick = 2 + Math.random() * 5; }
+    for (let i = 0; i < 2; i++) if (beh.flick[i] >= 0) { beh.flick[i] += dt / 0.4; if (beh.flick[i] >= 1) beh.flick[i] = -1; }
+    beh.nextSwish -= dt;
+    if (beh.nextSwish <= 0) { beh.swish = 1; beh.swishT = 0; beh.nextSwish = 5 + Math.random() * 8; }
+    if (beh.swish > 0) { beh.swishT += dt; beh.swish = Math.max(0, 1 - beh.swishT / 1.6); }
+    beh.nextLook -= dt;
+    if (beh.nextLook <= 0) { beh.lookYaw = (Math.random() - 0.5) * 1.1; beh.nextLook = 3 + Math.random() * 5; }
+    if (beh.alert > 0) beh.alert = Math.max(0, beh.alert - dt);
+
+    /* neck / head */
+    let np = 0, hp = 0;
+    for (const k in NECK_POSE) { np += w[k] * NECK_POSE[k][0]; hp += w[k] * NECK_POSE[k][1]; }
+    np += w.walk * 0.06 * Math.sin(TAU * cw + 0.5) + w.canter * 0.1 * Math.sin(TAU * (cc - 0.2)) + w.trot * 0.02 * Math.sin(4 * Math.PI * ct);
+    hp += w.canter * 0.04 * Math.sin(TAU * cc);
+    const moving = w.stand < 0.5;
+    let yawT = lean * 1.4;
+    let chew = 0;
+    if (!moving) {
+      yawT = beh.lookYaw * 0.6;
+      if (st.watch && camPos) {
+        _p.copy(camPos);
+        H.root.worldToLocal(_p);
+        if (_p.z > -0.4) yawT = clamp(Math.atan2(_p.x, Math.max(_p.z, 0.001)), -1.0, 1.0);
+      }
+    }
+    if (st.gait === 'graze') {
+      beh.grazeTimer -= dt;
+      if (beh.grazeTimer <= 0) { beh.grazeDown = !beh.grazeDown; beh.grazeTimer = beh.grazeDown ? 6 + Math.random() * 4 : 2.5 + Math.random() * 1.5; }
+      if (beh.grazeDown) { np = -0.95; hp = 1.42; yawT = clamp(yawT, -0.35, 0.35) * 0.5 + 0.06 * Math.sin(t * 0.4); chew = 0.05 * Math.sin(t * 9) * Math.max(0, Math.sin(t * 0.9)); }
+    }
+    if (beh.alert > 0) {
+      const a = Math.min(1, beh.alert * 3, (1.8 - beh.alert) * 4 + 0.001) ;
+      np = lerp(np, 0.98, a); hp = lerp(hp, 0.72 + 0.2 * Math.sin(t * 7) * 0.5, a);
+    }
+    st.np = damp(st.np, np, 4, dt);
+    st.hp = damp(st.hp, hp + chew, beh.alert > 0 ? 7 : 4, dt);
+    st.yaw = damp(st.yaw, yawT, 2.4, dt);
+    const B = NECK_BASE, ny = st.yaw * 0.7;
+    dirAt(st.np, ny, _end).multiplyScalar(NECK_LEN).add(B);
+    H.neckCurve.v0.copy(B);
+    H.neckCurve.v1.copy(dirAt(st.np + 0.35, ny * 0.4, _dirA).multiplyScalar(0.3).add(B));
+    H.neckCurve.v2.copy(dirAt(st.np - 0.3, ny, _dirB).multiplyScalar(-0.3).add(_end));
+    H.neckCurve.v3.copy(_end);
+    updateLoft(H.neckGeo, H.neckOpts);
+    H.head.position.copy(_end);
+    H.head.rotation.set(st.hp, st.yaw * 0.95, 0.08 * Math.sin(t * 0.3) - st.yaw * 0.12, 'YXZ');
+
+    /* ears, eyes, nostrils */
+    const alert = beh.alert > 0 ? 1 : 0;
+    st.earFwd = damp(st.earFwd, 0.25 + 0.35 * alert + 0.15 * speedFrac, 6, dt);
+    st.earSplay = damp(st.earSplay, 0.3 - 0.18 * alert, 6, dt);
+    H.ears.forEach((e, i) => {
+      const f = beh.flick[i], fx = f >= 0 ? Math.sin(Math.PI * f) : 0;
+      e.g.rotation.set(st.earFwd + 0.2 * fx - 0.06 * Math.sin(t * 0.7 + i * 2), e.side * 0.35 * fx, -e.side * st.earSplay);
+    });
+    const open = beh.blink >= 0 ? Math.sin(Math.PI * beh.blink) : 0;
+    H.lids.forEach(l => { l.visible = open > 0.02; l.position.y = l.userData.baseY + (1 - open) * 0.05; });
+    st.flare = damp(st.flare, 0.12 * st.breath + 0.45 * alert + 0.3 * speedFrac, 8, dt);
+    H.nostrils.forEach(n => { const f = 1 + st.flare; n.scale.set(0.013 * f, 0.02 * f, 0.009); });
+
+    /* legs */
+    let sum = 0;
+    acc.kz = acc.ky = acc.k = 0;
+    for (const leg of H.legs) {
+      acc.kz = acc.ky = acc.k = 0; sum = 0;
+      if (w.stand > 0.001) { acc.kz += w.stand * leg.zc; sum += w.stand; }
+      for (const k of ['walk', 'trot', 'canter']) {
+        if (w[k] < 0.001) continue;
+        gaitLegPose(GAITS[k], leg, st.clock[k], pose);
+        acc.kz += w[k] * pose.kz; acc.ky += w[k] * pose.ky; acc.k += w[k] * pose.k; sum += w[k];
+      }
+      solveLeg(leg, _M, acc.kz / sum, acc.ky / sum, acc.k / sum);
+    }
+
+    updateHair(t, speedFrac, clamp((speedFrac - 0.5) * 2, 0, 1) + 0.6 * alert);
+  }
+
+  return {
+    st, beh, update,
+    setGait(g) { st.gait = g; if (g === 'graze') { beh.grazeDown = true; beh.grazeTimer = 7; } },
+    whinny() { beh.alert = 1.8; beh.swish = 1; beh.swishT = 0; },
+  };
+}
+/* ================= scene ================= */
+function showError(msg) {
+  const el = document.getElementById('error');
+  el.textContent = msg;
+  el.style.display = 'block';
+}
+window.addEventListener('error', e => showError(String(e.message || e)));
+
+function makeGrassTexture(maxAniso) {
+  const c = document.createElement('canvas');
+  c.width = c.height = 512;
+  const g = c.getContext('2d');
+  g.fillStyle = '#5b8a3b';
+  g.fillRect(0, 0, 512, 512);
+  const rnd = mulberry32(5);
+  for (let i = 0; i < 9000; i++) {
+    g.fillStyle = `hsl(${82 + rnd() * 28}, ${34 + rnd() * 26}%, ${28 + rnd() * 30}%)`;
+    g.fillRect(rnd() * 512, rnd() * 512, 1 + rnd() * 2, 3 + rnd() * 8);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(100, 100);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAniso;
+  return tex;
+}
+
+function makeTrackTexture() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 1024;
+  const g = c.getContext('2d');
+  const grd = g.createRadialGradient(512, 512, 0, 512, 512, 512);
+  grd.addColorStop(0.73, 'rgba(158,126,88,0)');
+  grd.addColorStop(0.79, 'rgba(158,126,88,0.92)');
+  grd.addColorStop(0.95, 'rgba(158,126,88,0.92)');
+  grd.addColorStop(1, 'rgba(158,126,88,0)');
+  g.fillStyle = grd;
+  g.fillRect(0, 0, 1024, 1024);
+  const rnd = mulberry32(8);
+  for (let i = 0; i < 30000; i++) {
+    const a = rnd() * TAU, r = 380 + rnd() * 120;
+    g.fillStyle = rnd() < 0.5 ? 'rgba(110,86,58,0.35)' : 'rgba(196,166,122,0.3)';
+    g.fillRect(512 + Math.cos(a) * r, 512 + Math.sin(a) * r, 2 + rnd() * 3, 2 + rnd() * 3);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function makeGrassField(count, radius) {
+  const H = 0.28, W = 0.011;
+  const pos = [], col = [], base = new Color('#2f5a22'), tip = new Color('#9cc454');
+  const tri = (a, b, c) => { for (const p of [a, b, c]) { pos.push(...p.slice(0, 3)); const t = clamp(p[1] / H, 0, 1), cc = base.clone().lerp(tip, t); col.push(cc.r, cc.g, cc.b); } };
+  const v = [[-W, 0, 0], [W, 0, 0], [-W * 0.6, H * 0.5, 0.01], [W * 0.6, H * 0.5, 0.01], [0, H, 0.025]];
+  for (const flip of [false, true]) {
+    const q = (i, j, k) => (flip ? tri(v[i], v[k], v[j]) : tri(v[i], v[j], v[k]));
+    q(0, 1, 2); q(1, 3, 2); q(2, 3, 4);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(pos.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
+  const uniforms = { uTime: { value: 0 } };
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 });
+  mat.onBeforeCompile = shader => {
+    shader.uniforms.uTime = uniforms.uTime;
+    shader.vertexShader = 'uniform float uTime;\n' + shader.vertexShader.replace('#include <begin_vertex>',
+      `#include <begin_vertex>
+       float sway = sin(uTime * 1.6 + instanceMatrix[3].x * 0.9 + instanceMatrix[3].z * 0.7) + 0.5 * sin(uTime * 2.7 + instanceMatrix[3].z * 1.7);
+       transformed.x += sway * 0.28 * position.y * position.y;`);
+  };
+  const mesh = new THREE.InstancedMesh(geo, mat, count);
+  mesh.receiveShadow = true;
+  mesh.frustumCulled = false;
+  const rnd = mulberry32(2024), m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new Vector3(), p = new Vector3(), c = new Color();
+  const up = new Vector3(0, 1, 0);
+  for (let i = 0; i < count; i++) {
+    let x, z, r;
+    do { const a = rnd() * TAU; r = Math.sqrt(rnd()) * radius; x = Math.cos(a) * r; z = Math.sin(a) * r; } while (r > 7.7 && r < 10.3);
+    q.setFromAxisAngle(up, rnd() * TAU);
+    const h = 0.55 + rnd() * 0.95;
+    s.set(0.8 + rnd() * 0.6, h, 1);
+    m.compose(p.set(x, 0, z), q, s);
+    mesh.setMatrixAt(i, m);
+    mesh.setColorAt(i, c.setHSL(0.24 + rnd() * 0.06, 0.45 + rnd() * 0.2, 0.55 + rnd() * 0.5));
+  }
+  return { mesh, uniforms };
+}
+
+function makeSky() {
+  const mat = new THREE.ShaderMaterial({
+    side: THREE.BackSide, depthWrite: false, fog: false,
+    uniforms: { top: { value: new Color('#4f86c4') }, mid: { value: new Color('#a9cbe8') }, horizon: { value: new Color('#dfeaf0') } },
+    vertexShader: 'varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: `uniform vec3 top; uniform vec3 mid; uniform vec3 horizon; varying vec3 vP;
+      void main(){ float h = normalize(vP).y;
+        vec3 c = mix(horizon, mid, smoothstep(0.0, 0.22, h)); c = mix(c, top, smoothstep(0.2, 0.75, h));
+        gl_FragColor = vec4(c, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  });
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(500, 32, 16), mat);
+  dome.renderOrder = -1;
+  return dome;
+}
+
+function makeTrees(group) {
+  const rnd = mulberry32(77);
+  const trunkMat = new THREE.MeshStandardMaterial({ color: '#5a4430', roughness: 1 });
+  for (let i = 0; i < 34; i++) {
+    const a = (i / 34) * TAU + rnd() * 0.15, r = 34 + rnd() * 26, sc = 1.4 + rnd() * 1.6;
+    const t = new THREE.Group();
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.28, 2.4, 7), trunkMat);
+    trunk.position.y = 1.2;
+    t.add(trunk);
+    const leaf = new THREE.MeshStandardMaterial({ color: new Color().setHSL(0.27 + rnd() * 0.06, 0.4, 0.2 + rnd() * 0.1), roughness: 1, flatShading: true });
+    for (let k = 0; k < 3; k++) {
+      const b = new THREE.Mesh(new THREE.IcosahedronGeometry(1.5 - k * 0.25, 1), leaf);
+      b.position.set((rnd() - 0.5) * 0.6, 3.1 + k * 0.9, (rnd() - 0.5) * 0.6);
+      b.castShadow = false;
+      t.add(b);
+    }
+    t.position.set(Math.cos(a) * r, 0, Math.sin(a) * r);
+    t.scale.setScalar(sc);
+    group.add(t);
+  }
+}
+
+function init() {
+  const app = document.getElementById('app');
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.05;
+  app.appendChild(renderer.domElement);
+
+  const scene = new THREE.Scene();
+  scene.fog = new THREE.Fog('#dfeaf0', 30, 130);
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+  scene.environmentIntensity = 0.5;
+  const sky = makeSky();
+  scene.add(sky);
+
+  const camera = new THREE.PerspectiveCamera(38, window.innerWidth / window.innerHeight, 0.1, 1000);
+
+  scene.add(new THREE.HemisphereLight('#cfe3ff', '#59693a', 0.9));
+  const sun = new THREE.DirectionalLight('#fff0d8', 3.0);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048);
+  Object.assign(sun.shadow.camera, { left: -3.5, right: 3.5, top: 3.5, bottom: -3.5, near: 1, far: 30 });
+  sun.shadow.bias = -0.0004;
+  sun.shadow.normalBias = 0.02;
+  sun.shadow.radius = 3;
+  scene.add(sun, sun.target);
+  const SUN_OFFSET = new Vector3(6, 10, 4.5);
+
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshStandardMaterial({ map: makeGrassTexture(renderer.capabilities.getMaxAnisotropy()), roughness: 1 }));
+  ground.rotation.x = -Math.PI / 2;
+  ground.receiveShadow = true;
+  scene.add(ground);
+  const track = new THREE.Mesh(new THREE.RingGeometry(7.6, 10.4, 160, 1), new THREE.MeshStandardMaterial({
+    map: makeTrackTexture(), transparent: true, depthWrite: false, roughness: 1, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+  track.rotation.x = -Math.PI / 2;
+  track.position.y = 0.004;
+  track.receiveShadow = true;
+  scene.add(track);
+  const grass = makeGrassField(70000, 28);
+  scene.add(grass.mesh);
+  const trees = new THREE.Group();
+  makeTrees(trees);
+  scene.add(trees);
+
+  const horse = buildHorse();
+  scene.add(horse.root);
+  const anim = createAnimator(horse);
+  for (let i = 0; i < 3; i++) anim.update(0.016, null);
+  horse.root.updateMatrixWorld(true);
+
+  const controls = new OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.08;
+  controls.enablePan = false;
+  controls.minDistance = 1.6;
+  controls.maxDistance = 14;
+  controls.maxPolarAngle = Math.PI * 0.495;
+  controls.target.copy(horse.root.localToWorld(new Vector3(0, 1.0, 0.15)));
+  camera.position.copy(horse.root.localToWorld(new Vector3(3.3, 1.55, 3.9)));
+  controls.update();
+
+  /* ---- UI ---- */
+  const gaitButtons = [...document.querySelectorAll('#gaits button')];
+  const setGait = g => {
+    anim.setGait(g);
+    gaitButtons.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.gait === g)));
+  };
+  gaitButtons.forEach(b => b.addEventListener('click', () => setGait(b.dataset.gait)));
+  window.addEventListener('keydown', e => {
+    const g = ['stand', 'graze', 'walk', 'trot', 'canter'][Number(e.key) - 1];
+    if (g && !e.ctrlKey && !e.metaKey && !e.altKey) setGait(g);
+  });
+  const coatBox = document.getElementById('coats');
+  const coatButtons = Object.entries(COATS).map(([key, coat]) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.style.background = coat.swatch;
+    b.title = coat.label;
+    b.setAttribute('aria-label', coat.label);
+    b.setAttribute('aria-pressed', String(key === currentCoat));
+    b.addEventListener('click', () => setCoat(key));
+    coatBox.appendChild(b);
+    return [key, b];
+  });
+  const setCoat = key => {
+    applyCoat(key);
+    coatButtons.forEach(([k, b]) => b.setAttribute('aria-pressed', String(k === key)));
+  };
+  const speed = document.getElementById('speed'), speedOut = document.getElementById('speedOut');
+  speed.addEventListener('input', () => { anim.st.speedScale = Number(speed.value); speedOut.textContent = `${Number(speed.value).toFixed(2).replace(/0$/, '')}×`; });
+  document.getElementById('watch').addEventListener('change', e => { anim.st.watch = e.target.checked; });
+
+  /* ---- picking: click the horse to make it whinny ---- */
+  const pickables = [];
+  horse.root.traverse(o => { if (o.isMesh && o.material.isMeshPhysicalMaterial) pickables.push(o); });
+  const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
+  const hit = ev => {
+    const r = renderer.domElement.getBoundingClientRect();
+    ndc.set(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1);
+    ray.setFromCamera(ndc, camera);
+    return ray.intersectObjects(pickables, false).length > 0;
+  };
+  let down = null, lastHover = 0;
+  renderer.domElement.addEventListener('pointerdown', e => { down = { x: e.clientX, y: e.clientY, t: performance.now() }; });
+  renderer.domElement.addEventListener('pointerup', e => {
+    if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 5 && performance.now() - down.t < 500 && hit(e)) anim.whinny();
+    down = null;
+  });
+  renderer.domElement.addEventListener('pointermove', e => {
+    const now = performance.now();
+    if (e.buttons || now - lastHover < 100) return;
+    lastHover = now;
+    renderer.domElement.style.cursor = hit(e) ? 'pointer' : 'grab';
+  });
+
+  window.addEventListener('resize', () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  });
+
+  /* ---- loop ---- */
+  const prev = horse.root.position.clone(), off = new Vector3(), yAxis = new Vector3(0, 1, 0);
+  let lastAngle = anim.st.angle, last = performance.now(), paused = false;
+  const tick = dt => {
+    anim.update(dt, camera.position);
+    const rp = horse.root.position, dA = anim.st.angle - lastAngle;
+    lastAngle = anim.st.angle;
+    // keep the camera's relative position to the horse (tracking shot)
+    off.copy(camera.position).sub(controls.target).applyAxisAngle(yAxis, dA);
+    controls.target.x += rp.x - prev.x;
+    controls.target.z += rp.z - prev.z;
+    camera.position.copy(controls.target).add(off);
+    prev.copy(rp);
+    sun.position.copy(rp).add(SUN_OFFSET);
+    sun.target.position.copy(rp);
+    sky.position.copy(camera.position);
+    grass.uniforms.uTime.value = anim.st.t;
+    controls.update();
+  };
+  renderer.setAnimationLoop(now => {
+    const dt = Math.min((now - last) / 1000, 0.1);
+    last = now;
+    if (!paused) tick(dt);
+    renderer.render(scene, camera);
+  });
+  document.getElementById('loading').classList.add('done');
+
+  window.__horse = { THREE, scene, camera, controls, renderer, horse, anim, setGait, setCoat, tick, pause: v => { paused = v; } };
+}
+
+try { init(); } catch (err) { console.error(err); showError('Could not start: ' + err.message); }
+</script>
+</body>
+</html>
