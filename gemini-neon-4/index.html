@@ -1,0 +1,3403 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Equus — Interactive 3D Warmblood Horse</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: #141210;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+    color: #f4efe6;
+    user-select: none;
+    -webkit-font-smoothing: antialiased;
+  }
+  #canvas-wrap {
+    position: fixed; inset: 0; width: 100%; height: 100%;
+    cursor: grab;
+  }
+  #canvas-wrap:active { cursor: grabbing; }
+  canvas { display: block; width: 100%; height: 100%; }
+
+  /* Subtle Vignette */
+  .vignette {
+    position: fixed; inset: 0; pointer-events: none;
+    background: radial-gradient(ellipse at center, transparent 58%, rgba(12, 9, 6, 0.38) 100%);
+  }
+
+  /* Header badge */
+  .brand {
+    position: fixed; top: 20px; left: 22px; z-index: 10;
+    pointer-events: none;
+    display: flex; flex-direction: column; gap: 3px;
+    text-shadow: 0 2px 12px rgba(0,0,0,0.55);
+    transition: opacity 0.3s ease;
+  }
+  .brand h1 {
+    font-size: 20px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase;
+    color: #fbf6ec;
+  }
+  .brand .sub {
+    font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase;
+    color: rgba(244, 234, 214, 0.72);
+  }
+
+  /* Top right compact buttons */
+  .top-actions {
+    position: fixed; top: 20px; right: 20px; z-index: 12;
+    display: flex; gap: 8px;
+  }
+  .icon-btn {
+    background: rgba(20, 17, 14, 0.58);
+    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    border: 1px solid rgba(255, 238, 208, 0.16);
+    color: #f4efe6;
+    border-radius: 10px;
+    padding: 8px 12px;
+    font-size: 12px; font-weight: 500; letter-spacing: 0.04em;
+    cursor: pointer;
+    transition: all 0.2s ease;
+    display: flex; align-items: center; gap: 6px;
+  }
+  .icon-btn:hover {
+    background: rgba(38, 31, 24, 0.78);
+    border-color: rgba(236, 189, 114, 0.45);
+  }
+  .icon-btn.active {
+    background: rgba(214, 154, 72, 0.28);
+    border-color: rgba(236, 189, 114, 0.65);
+    color: #ffe8c2;
+  }
+
+  /* Control Panel */
+  .panel {
+    position: fixed; top: 64px; right: 20px; z-index: 10;
+    width: 278px;
+    max-height: calc(100vh - 96px);
+    overflow-y: auto;
+    background: rgba(18, 15, 12, 0.66);
+    backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+    border: 1px solid rgba(255, 238, 208, 0.15);
+    border-radius: 16px;
+    padding: 15px 15px 14px;
+    box-shadow: 0 18px 46px rgba(0, 0, 0, 0.42);
+    display: flex; flex-direction: column; gap: 13px;
+    transition: opacity 0.28s ease, transform 0.28s ease;
+  }
+  .panel::-webkit-scrollbar { width: 4px; }
+  .panel::-webkit-scrollbar-thumb { background: rgba(255,235,205,0.2); border-radius: 4px; }
+  .hud-hidden .panel, .hud-hidden .brand, .hud-hidden .bottom-bar, .hud-hidden .hint {
+    opacity: 0; pointer-events: none; transform: translateY(6px);
+  }
+  .hud-instant .panel, .hud-instant .brand, .hud-instant .bottom-bar, .hud-instant .hint {
+    transition: none !important;
+  }
+
+  .section-label {
+    font-size: 10px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase;
+    color: rgba(238, 220, 192, 0.6);
+    margin-bottom: 6px;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+
+  .btn-grid {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px;
+  }
+  .btn-grid.cols-4 { grid-template-columns: repeat(4, 1fr); }
+  .btn-grid.cols-2 { grid-template-columns: repeat(2, 1fr); }
+
+  .pill {
+    background: rgba(255, 245, 228, 0.06);
+    border: 1px solid rgba(255, 240, 214, 0.11);
+    color: rgba(247, 240, 228, 0.86);
+    border-radius: 8px;
+    padding: 6px 6px;
+    font-size: 11.5px; font-weight: 500;
+    cursor: pointer;
+    transition: all 0.18s ease;
+    text-align: center;
+  }
+  .pill:hover {
+    background: rgba(255, 240, 214, 0.14);
+    border-color: rgba(236, 189, 114, 0.35);
+  }
+  .pill.active {
+    background: linear-gradient(135deg, rgba(218, 152, 68, 0.38), rgba(168, 102, 38, 0.38));
+    border-color: rgba(242, 194, 120, 0.72);
+    color: #fff5e2;
+    box-shadow: 0 2px 10px rgba(210, 140, 50, 0.22);
+  }
+
+  /* Coat swatches */
+  .swatches {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px;
+  }
+  .swatch {
+    display: flex; align-items: center; gap: 6px;
+    background: rgba(255, 245, 228, 0.055);
+    border: 1px solid rgba(255, 240, 214, 0.11);
+    border-radius: 8px;
+    padding: 5px 7px;
+    cursor: pointer;
+    font-size: 11px; color: rgba(247, 240, 228, 0.88);
+    transition: all 0.18s ease;
+  }
+  .swatch:hover { background: rgba(255, 240, 214, 0.13); }
+  .swatch.active {
+    border-color: rgba(242, 194, 120, 0.78);
+    background: rgba(218, 152, 68, 0.22);
+    color: #fff6e6;
+  }
+  .dot {
+    width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0;
+    border: 1px solid rgba(255,255,255,0.28);
+    box-shadow: inset 0 -2px 3px rgba(0,0,0,0.35);
+  }
+
+  /* Slider */
+  .slider-row {
+    display: flex; align-items: center; gap: 10px;
+  }
+  input[type="range"] {
+    -webkit-appearance: none; appearance: none; flex: 1; height: 4px;
+    background: rgba(255, 240, 214, 0.18); border-radius: 4px; outline: none;
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none; appearance: none;
+    width: 14px; height: 14px; border-radius: 50%;
+    background: #ebb66c; border: 2px solid #221a12;
+    cursor: pointer; box-shadow: 0 1px 6px rgba(0,0,0,0.45);
+  }
+  .val-tag {
+    font-size: 11px; font-variant-numeric: tabular-nums;
+    color: rgba(244, 226, 196, 0.85); min-width: 34px; text-align: right;
+  }
+
+  /* Toggle row */
+  .toggle-row {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 3px 0;
+    font-size: 12px; color: rgba(245, 236, 220, 0.86);
+  }
+  .switch {
+    position: relative; width: 34px; height: 19px;
+    background: rgba(255, 240, 214, 0.16);
+    border-radius: 999px; cursor: pointer;
+    border: 1px solid rgba(255, 240, 214, 0.16);
+    transition: background 0.2s ease;
+  }
+  .switch::after {
+    content: ""; position: absolute; top: 2px; left: 2px;
+    width: 13px; height: 13px; border-radius: 50%;
+    background: #e9dfd0; transition: transform 0.2s ease, background 0.2s ease;
+  }
+  .switch.on { background: rgba(218, 152, 68, 0.62); border-color: rgba(242, 194, 120, 0.7); }
+  .switch.on::after { transform: translateX(15px); background: #fff7e8; }
+
+  /* Bottom gait bar */
+  .bottom-bar {
+    position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+    z-index: 10;
+    display: flex; gap: 6px; padding: 6px;
+    background: rgba(18, 15, 12, 0.66);
+    backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+    border: 1px solid rgba(255, 238, 208, 0.15);
+    border-radius: 14px;
+    box-shadow: 0 14px 38px rgba(0, 0, 0, 0.4);
+    transition: opacity 0.28s ease, transform 0.28s ease;
+  }
+  .gait-btn {
+    background: transparent;
+    border: 1px solid transparent;
+    color: rgba(245, 236, 220, 0.82);
+    border-radius: 9px;
+    padding: 7px 13px;
+    font-size: 12px; font-weight: 500; letter-spacing: 0.03em;
+    cursor: pointer;
+    transition: all 0.18s ease;
+    white-space: nowrap;
+  }
+  .gait-btn:hover {
+    background: rgba(255, 240, 214, 0.11);
+    color: #fff;
+  }
+  .gait-btn.active {
+    background: linear-gradient(135deg, rgba(220, 154, 68, 0.44), rgba(168, 100, 36, 0.44));
+    border-color: rgba(244, 198, 124, 0.75);
+    color: #fff6e6;
+    box-shadow: 0 2px 12px rgba(210, 140, 50, 0.24);
+  }
+  .gait-btn .k {
+    font-size: 10px; opacity: 0.52; margin-right: 4px; font-weight: 600;
+  }
+
+  .hint {
+    position: fixed; bottom: 22px; left: 22px; z-index: 9;
+    font-size: 11px; color: rgba(244, 234, 214, 0.56);
+    pointer-events: none;
+    text-shadow: 0 1px 6px rgba(0,0,0,0.6);
+    transition: opacity 0.28s ease;
+  }
+
+  @media (max-width: 720px) {
+    .panel { width: 236px; top: 58px; right: 12px; padding: 12px; }
+    .bottom-bar { flex-wrap: wrap; justify-content: center; width: calc(100% - 24px); bottom: 12px; }
+    .hint { display: none; }
+  }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+<div id="canvas-wrap"></div>
+<div class="vignette"></div>
+
+<div class="brand">
+  <h1>Equus</h1>
+  <div class="sub">Warmblood 16.2hh &middot; Interactive 3D</div>
+</div>
+
+<div class="top-actions">
+  <button class="icon-btn" id="btn-pause" title="Pause / Resume (Space)">&#10074;&#10074; Pause</button>
+  <button class="icon-btn" id="btn-hud" title="Toggle HUD (H)">HUD</button>
+</div>
+
+<div class="panel" id="panel">
+  <div>
+    <div class="section-label"><span>Coat &amp; Markings</span></div>
+    <div class="swatches" id="coat-swatches"></div>
+  </div>
+
+  <div>
+    <div class="section-label"><span>Atmosphere</span></div>
+    <div class="btn-grid cols-2" id="light-buttons"></div>
+  </div>
+
+  <div>
+    <div class="section-label"><span>Camera View</span></div>
+    <div class="btn-grid" id="cam-buttons"></div>
+  </div>
+
+  <div>
+    <div class="section-label"><span>Animation Speed</span><span class="val-tag" id="speed-val">1.00&times;</span></div>
+    <div class="slider-row">
+      <input type="range" id="speed-slider" min="0.2" max="1.8" step="0.05" value="1.0" />
+    </div>
+  </div>
+
+  <div style="display:flex; flex-direction:column; gap:6px; border-top:1px solid rgba(255,240,214,0.1); padding-top:10px;">
+    <div class="toggle-row">
+      <span>English Bridle</span>
+      <div class="switch" id="toggle-bridle"></div>
+    </div>
+    <div class="toggle-row">
+      <span>Follow Cursor Gaze</span>
+      <div class="switch on" id="toggle-gaze"></div>
+    </div>
+    <div class="toggle-row">
+      <span>Turntable Orbit</span>
+      <div class="switch" id="toggle-orbit"></div>
+    </div>
+  </div>
+</div>
+
+<div class="bottom-bar" id="gait-bar"></div>
+<div class="hint">Drag to orbit &middot; Scroll to zoom &middot; Click horse to interact &middot; Keys 1&ndash;7 gaits &middot; H hide UI</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+// ============================================================================
+// 1. MATH & NOISE UTILITIES
+// ============================================================================
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+const smoothstep = (e0, e1, x) => {
+  const t = clamp((x - e0) / (e1 - e0), 0, 1);
+  return t * t * (3 - 2 * t);
+};
+const gauss = (x, mu, sigma) => {
+  const d = (x - mu) / sigma;
+  return Math.exp(-0.5 * d * d);
+};
+
+// Deterministic PRNG for repeatable lush organic textures and hair
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return function () {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// Fast 2D periodic value noise + fBm
+function makeNoise2D(seed = 1337) {
+  const rng = mulberry32(seed);
+  const perm = new Uint8Array(512);
+  const vals = new Float32Array(256);
+  for (let i = 0; i < 256; i++) { perm[i] = i; vals[i] = rng(); }
+  for (let i = 255; i > 0; i--) {
+    const j = (rng() * (i + 1)) | 0;
+    const tmp = perm[i]; perm[i] = perm[j]; perm[j] = tmp;
+  }
+  for (let i = 0; i < 256; i++) perm[i + 256] = perm[i];
+
+  function n2(x, y) {
+    const xi = Math.floor(x) & 255, yi = Math.floor(y) & 255;
+    const xf = x - Math.floor(x), yf = y - Math.floor(y);
+    const u = xf * xf * (3 - 2 * xf);
+    const v = yf * yf * (3 - 2 * yf);
+    const aa = vals[perm[perm[xi] + yi]];
+    const ba = vals[perm[perm[(xi + 1) & 255] + yi]];
+    const ab = vals[perm[perm[xi] + ((yi + 1) & 255)]];
+    const bb = vals[perm[perm[(xi + 1) & 255] + ((yi + 1) & 255)]];
+    return lerp(lerp(aa, ba, u), lerp(ab, bb, u), v);
+  }
+  function fbm(x, y, oct = 4) {
+    let s = 0, amp = 0.5, freq = 1, norm = 0;
+    for (let i = 0; i < oct; i++) {
+      s += amp * n2(x * freq, y * freq);
+      norm += amp; amp *= 0.5; freq *= 2.02;
+    }
+    return s / norm;
+  }
+  return { n2, fbm };
+}
+
+// Smooth Catmull-Rom 1D/N-D interpolation over sorted keyframes [{u, ...}]
+function sampleKeyframes(keys, u, field) {
+  if (u <= keys[0].u) return keys[0][field];
+  const last = keys.length - 1;
+  if (u >= keys[last].u) return keys[last][field];
+  let i = 0;
+  while (i < last - 1 && u > keys[i + 1].u) i++;
+  const k0 = keys[Math.max(0, i - 1)];
+  const k1 = keys[i];
+  const k2 = keys[i + 1];
+  const k3 = keys[Math.min(last, i + 2)];
+  const span = Math.max(1e-6, k2.u - k1.u);
+  const t = (u - k1.u) / span;
+  const t2 = t * t, t3 = t2 * t;
+  // Monotone-friendly Catmull-Rom with gentle tension
+  const p0 = k0[field], p1 = k1[field], p2 = k2[field], p3 = k3[field];
+  const m1 = 0.5 * ((p2 - p1) + (k1.u > k0.u ? (p1 - p0) * span / Math.max(1e-6, k1.u - k0.u) : (p2 - p1)));
+  const m2 = 0.5 * ((p2 - p1) + (k3.u > k2.u ? (p3 - p2) * span / Math.max(1e-6, k3.u - k2.u) : (p2 - p1)));
+  // Clamp slopes to prevent overshoot
+  const d = p2 - p1;
+  const cm1 = Math.abs(d) < 1e-6 ? 0 : clamp(m1, Math.min(0, 2.2 * d), Math.max(0, 2.2 * d));
+  const cm2 = Math.abs(d) < 1e-6 ? 0 : clamp(m2, Math.min(0, 2.2 * d), Math.max(0, 2.2 * d));
+  return (2 * t3 - 3 * t2 + 1) * p1 + (t3 - 2 * t2 + t) * cm1 + (-2 * t3 + 3 * t2) * p2 + (t3 - t2) * cm2;
+}
+
+// ============================================================================
+// 2. COAT & LIGHTING PRESETS
+// ============================================================================
+const COAT_PRESETS = {
+  bay: {
+    name: 'Blood Bay',
+    swatch: '#783416',
+    base: [122, 50, 22],
+    highlight: [164, 78, 36],
+    shadow: [56, 20, 9],
+    points: [24, 18, 16],       // Dark black-brown lower legs & ear tips
+    muzzle: [46, 34, 29],
+    mane: '#141110',
+    maneHi: '#2c231e',
+    hoof: '#262320',
+    sheen: 0xbe6e3b,
+    roughness: 0.48,
+    dapple: 0.14,
+    blaze: 'star',
+    socks: [false, true, true, false], // FL, FR, HL, HR
+    pinto: false
+  },
+  dappleGrey: {
+    name: 'Dapple Grey',
+    swatch: '#a8adb6',
+    base: [168, 173, 180],
+    highlight: [236, 238, 240],
+    shadow: [88, 94, 104],
+    points: [72, 76, 84],
+    muzzle: [56, 56, 60],
+    mane: '#6c727a',
+    maneHi: '#dce0e6',
+    hoof: '#3a3836',
+    sheen: 0xeaf0f8,
+    roughness: 0.45,
+    dapple: 0.92,
+    blaze: 'none',
+    socks: [false, false, false, false],
+    pinto: false
+  },
+  black: {
+    name: 'Raven Black',
+    swatch: '#1c1d21',
+    base: [26, 27, 32],
+    highlight: [52, 54, 62],
+    shadow: [10, 10, 13],
+    points: [14, 14, 17],
+    muzzle: [34, 30, 30],
+    mane: '#0d0d10',
+    maneHi: '#272930',
+    hoof: '#1e1d1c',
+    sheen: 0x5c687e,
+    roughness: 0.38,
+    dapple: 0.08,
+    blaze: 'star',
+    socks: [false, false, true, false],
+    pinto: false
+  },
+  palomino: {
+    name: 'Palomino',
+    swatch: '#c89445',
+    base: [198, 144, 68],
+    highlight: [232, 188, 108],
+    shadow: [138, 92, 36],
+    points: [165, 118, 55],
+    muzzle: [122, 92, 62],
+    mane: '#efe8d8',
+    maneHi: '#ffffff',
+    hoof: '#887b64',
+    sheen: 0xf6d38b,
+    roughness: 0.44,
+    dapple: 0.22,
+    blaze: 'blaze',
+    socks: [true, true, true, true],
+    pinto: false
+  },
+  chestnut: {
+    name: 'Chestnut',
+    swatch: '#9c4b21',
+    base: [152, 72, 32],
+    highlight: [194, 104, 48],
+    shadow: [90, 38, 16],
+    points: [112, 50, 22],
+    muzzle: [96, 56, 38],
+    mane: '#6b2f14',
+    maneHi: '#a85528',
+    hoof: '#473d34',
+    sheen: 0xd97d42,
+    roughness: 0.47,
+    dapple: 0.16,
+    blaze: 'blaze',
+    socks: [true, false, true, true],
+    pinto: false
+  },
+  pinto: {
+    name: 'Tobiano',
+    swatch: '#7b4c2d',
+    base: [108, 48, 22],
+    highlight: [148, 72, 35],
+    shadow: [50, 20, 10],
+    points: [28, 20, 16],
+    muzzle: [52, 38, 32],
+    mane: '#1a1614',
+    maneHi: '#d8d2c8',
+    hoof: '#5a5248',
+    sheen: 0xd4b698,
+    roughness: 0.48,
+    dapple: 0.10,
+    blaze: 'blaze',
+    socks: [true, true, true, true],
+    pinto: true
+  }
+};
+
+const LIGHT_PRESETS = {
+  golden: {
+    name: 'Golden Hour',
+    sunDir: new THREE.Vector3(0.76, 0.34, 0.55).normalize(),
+    sunColor: 0xffd29a, sunInt: 3.1,
+    hemiSky: 0x99bce0, hemiGround: 0x524c30, hemiInt: 0.85,
+    rimColor: 0xffb86c, rimInt: 1.35,
+    skyTop: new THREE.Color(0x2d5b8e),
+    skyMid: new THREE.Color(0x88a8c4),
+    skyHor: new THREE.Color(0xf3ba7a),
+    sunGlow: new THREE.Color(0xffe6b3),
+    groundFog: new THREE.Color(0xc7a37a),
+    fogDensity: 0.017,
+    exposure: 1.06
+  },
+  midday: {
+    name: 'Sunlit Meadow',
+    sunDir: new THREE.Vector3(0.45, 0.82, 0.36).normalize(),
+    sunColor: 0xfff8eb, sunInt: 3.2,
+    hemiSky: 0x8cc2f2, hemiGround: 0x4d6034, hemiInt: 1.05,
+    rimColor: 0xcfe4ff, rimInt: 0.85,
+    skyTop: new THREE.Color(0x286cb8),
+    skyMid: new THREE.Color(0x7cb4e2),
+    skyHor: new THREE.Color(0xd7e7f2),
+    sunGlow: new THREE.Color(0xffffff),
+    groundFog: new THREE.Color(0xc2d8e4),
+    fogDensity: 0.014,
+    exposure: 1.02
+  },
+  studio: {
+    name: 'Gallery Studio',
+    sunDir: new THREE.Vector3(0.62, 0.68, 0.40).normalize(),
+    sunColor: 0xfff3e2, sunInt: 2.8,
+    hemiSky: 0xd0d8e4, hemiGround: 0x4b4844, hemiInt: 1.15,
+    rimColor: 0xaec8ea, rimInt: 1.45,
+    skyTop: new THREE.Color(0x2c3038),
+    skyMid: new THREE.Color(0x464b54),
+    skyHor: new THREE.Color(0x666a72),
+    sunGlow: new THREE.Color(0xfff1dc),
+    groundFog: new THREE.Color(0x484b52),
+    fogDensity: 0.024,
+    exposure: 1.08
+  },
+  moonlight: {
+    name: 'Moonlit Mist',
+    sunDir: new THREE.Vector3(-0.52, 0.56, 0.64).normalize(),
+    sunColor: 0x9ec0f0, sunInt: 1.9,
+    hemiSky: 0x2b4166, hemiGround: 0x18221e, hemiInt: 0.85,
+    rimColor: 0x88b4f4, rimInt: 1.75,
+    skyTop: new THREE.Color(0x091122),
+    skyMid: new THREE.Color(0x162642),
+    skyHor: new THREE.Color(0x2d4363),
+    sunGlow: new THREE.Color(0xd8e8ff),
+    groundFog: new THREE.Color(0x1c2b42),
+    fogDensity: 0.022,
+    exposure: 1.12
+  }
+};
+
+// ============================================================================
+// 3. PROCEDURAL PBR TEXTURES
+// ============================================================================
+const coatNoise = makeNoise2D(4219);
+const dappleNoise = makeNoise2D(8873);
+const pintoNoise = makeNoise2D(1927);
+
+function createCoatTextures(preset) {
+  const W = 1024, H = 512;
+  const colCanvas = document.createElement('canvas');
+  colCanvas.width = W; colCanvas.height = H;
+  const colCtx = colCanvas.getContext('2d');
+  const colImg = colCtx.createImageData(W, H);
+
+  const bumpCanvas = document.createElement('canvas');
+  bumpCanvas.width = W; bumpCanvas.height = H;
+  const bumpCtx = bumpCanvas.getContext('2d');
+  const bumpImg = bumpCtx.createImageData(W, H);
+
+  const roughCanvas = document.createElement('canvas');
+  roughCanvas.width = W; roughCanvas.height = H;
+  const roughCtx = roughCanvas.getContext('2d');
+  const roughImg = roughCtx.createImageData(W, H);
+
+  const cD = colImg.data, bD = bumpImg.data, rD = roughImg.data;
+  const [br, bg, bb] = preset.base;
+  const [hr, hg, hb] = preset.highlight;
+  const [sr, sg, sb] = preset.shadow;
+  const [mr, mg, mb] = preset.muzzle;
+
+  for (let y = 0; y < H; y++) {
+    // v = 0..1 around circumference (0 & 1 = dorsal top, 0.5 = ventral bottom)
+    const v = y / H;
+    const theta = v * Math.PI * 2;
+    const cosT = Math.cos(theta); // +1 top, -1 bottom
+    const absSinT = Math.abs(Math.sin(theta));
+    // Periodic wrap coordinate for seamless noise around theta
+    const cy = Math.cos(theta) * 2.2;
+    const sy = Math.sin(theta) * 2.2;
+
+    for (let x = 0; x < W; x++) {
+      // u = 0..1 along spine (0 = buttock/croup, 0.45 = withers, 0.77 = poll, 1.0 = muzzle)
+      const u = x / W;
+      const idx = (y * W + x) * 4;
+
+      // Directional fine short-hair coat micro-grain
+      const hairFine = coatNoise.n2(u * 140 + sy * 1.4, (v * 340) + u * 28);
+      const hairStreak = coatNoise.n2(u * 48, v * 220 + Math.sin(u * 16) * 1.5);
+      const macroVar = coatNoise.fbm(u * 7.5 + cy * 0.45, sy * 0.65 + u * 3.0, 3);
+
+      // Base warm tonal modulation (lighter on upper flanks/muscles, richer along dorsal ridge, softer underbelly)
+      let tone = 0.5 + (macroVar - 0.5) * 0.42 + (hairStreak - 0.5) * 0.14;
+      const dorsalDark = Math.pow(Math.max(0, cosT), 3.0) * 0.22;
+      const bellySoft = Math.pow(Math.max(0, -cosT), 2.2) * 0.14;
+      const flankLight = Math.pow(absSinT, 1.5) * 0.12;
+      tone = clamp(tone - dorsalDark + flankLight - bellySoft * 0.5, 0, 1);
+
+      let r = tone < 0.5 ? lerp(sr, br, tone * 2) : lerp(br, hr, (tone - 0.5) * 2);
+      let g = tone < 0.5 ? lerp(sg, bg, tone * 2) : lerp(bg, hg, (tone - 0.5) * 2);
+      let b = tone < 0.5 ? lerp(sb, bb, tone * 2) : lerp(bb, hb, (tone - 0.5) * 2);
+
+      // Organic dappling (especially on croup, back, upper barrel)
+      if (preset.dapple > 0.01) {
+        const dMask = smoothstep(0.02, 0.15, u) * (1 - smoothstep(0.45, 0.65, u)) * smoothstep(-0.3, 0.5, cosT + 0.35);
+        const dn1 = dappleNoise.n2(u * 28 + cy * 1.2, sy * 1.8 + 4.1);
+        const dn2 = dappleNoise.n2(u * 54 + sy * 1.6, cy * 1.9 + 9.2);
+        const ring = smoothstep(0.32, 0.68, dn1) * (1 - smoothstep(0.56, 0.84, dn2));
+        const dAmt = ring * dMask * preset.dapple;
+        r = lerp(r, Math.min(248, hr * 1.08 + 18), dAmt);
+        g = lerp(g, Math.min(248, hg * 1.08 + 18), dAmt);
+        b = lerp(b, Math.min(248, hb * 1.08 + 18), dAmt);
+      }
+
+      // Tobiano / Pinto bold organic white patches
+      let isWhitePatch = 0;
+      if (preset.pinto) {
+        const pn = pintoNoise.fbm(u * 5.2 + cy * 0.35 + 1.2, sy * 0.55 + u * 1.8 + 2.4, 3);
+        const zone = smoothstep(0.10, 0.22, u) * (1 - smoothstep(0.62, 0.72, u));
+        isWhitePatch = smoothstep(0.47, 0.53, pn * (0.7 + 0.55 * zone));
+        r = lerp(r, 236, isWhitePatch);
+        g = lerp(g, 232, isWhitePatch);
+        b = lerp(b, 224, isWhitePatch);
+      }
+
+      // Soft dark velvety muzzle & eye-ring skin
+      const muzzleMask = smoothstep(0.925, 0.985, u) * (1 - isWhitePatch * 0.6);
+      const nostrilCav = smoothstep(0.952, 0.975, u) * (1 - smoothstep(0.982, 0.996, u))
+                       * gauss(Math.abs(Math.sin(theta)), 0.76, 0.16) * smoothstep(-0.2, 0.4, cosT);
+      r = lerp(r, mr, muzzleMask * 0.82);
+      g = lerp(g, mg, muzzleMask * 0.82);
+      b = lerp(b, mb, muzzleMask * 0.82);
+      // Dark interior of nostrils & mouth cleft
+      const mouthLine = smoothstep(0.978, 0.996, u) * smoothstep(0.05, -0.45, cosT) * smoothstep(-0.85, -0.35, cosT);
+      const darkCav = clamp(nostrilCav * 0.88 + mouthLine * 0.55, 0, 0.92);
+      r *= (1 - darkCav * 0.78);
+      g *= (1 - darkCav * 0.78);
+      b *= (1 - darkCav * 0.78);
+
+      // Eye socket subtle dark skin border (eyes sit around u ~ 0.865, theta ~ +-62 deg)
+      const eyeD = Math.hypot((u - 0.868) * 26, (absSinT - 0.86) * 4.5, (cosT - 0.44) * 4.5);
+      const eyeMask = Math.exp(-eyeD * eyeD * 1.4) * 0.58;
+      r = lerp(r, mr * 0.65, eyeMask);
+      g = lerp(g, mg * 0.65, eyeMask);
+      b = lerp(b, mb * 0.65, eyeMask);
+
+      // Facial white markings (Star or Blaze) along dorsal face (cosT ~ 1)
+      let faceWhite = 0;
+      const dorsalStrip = Math.max(0, (cosT - 0.86) / 0.14);
+      const edgeNoise = (coatNoise.n2(u * 40, v * 40) - 0.5) * 0.22;
+      if (preset.blaze === 'star') {
+        const starDist = Math.hypot((u - 0.862) * 34, Math.sin(theta) * 6.5);
+        faceWhite = smoothstep(1.05, 0.62, starDist + edgeNoise);
+      } else if (preset.blaze === 'blaze') {
+        const inLen = smoothstep(0.835, 0.865, u) * (1 - smoothstep(0.962, 0.985, u));
+        const width = lerp(0.24, 0.14, smoothstep(0.85, 0.97, u));
+        faceWhite = inLen * smoothstep(width, width * 0.55, Math.abs(Math.sin(theta)) + edgeNoise * 0.14) * smoothstep(0.5, 0.85, cosT);
+      }
+      if (faceWhite > 0.01) {
+        r = lerp(r, 240, faceWhite);
+        g = lerp(g, 236, faceWhite);
+        b = lerp(b, 228, faceWhite);
+      }
+
+      // Fine hair micro-variation
+      const hMod = 0.93 + hairFine * 0.14;
+      cD[idx] = clamp(r * hMod, 0, 255);
+      cD[idx + 1] = clamp(g * hMod, 0, 255);
+      cD[idx + 2] = clamp(b * hMod, 0, 255);
+      cD[idx + 3] = 255;
+
+      // Bump map: directional silky hair texture + subtle organic micro-relief
+      const bumpVal = clamp(128 + (hairFine - 0.5) * 72 + (hairStreak - 0.5) * 44, 0, 255);
+      bD[idx] = bD[idx + 1] = bD[idx + 2] = bumpVal;
+      bD[idx + 3] = 255;
+
+      // Roughness map: smoother silky coat on body/neck, velvety rougher muzzle
+      const roughBase = preset.roughness + muzzleMask * 0.24 + (hairFine - 0.5) * 0.08 - isWhitePatch * 0.03;
+      const rByte = clamp(roughBase * 255, 40, 245);
+      rD[idx] = rD[idx + 1] = rD[idx + 2] = rByte;
+      rD[idx + 3] = 255;
+    }
+  }
+  colCtx.putImageData(colImg, 0, 0);
+  bumpCtx.putImageData(bumpImg, 0, 0);
+  roughCtx.putImageData(roughImg, 0, 0);
+
+  const map = new THREE.CanvasTexture(colCanvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = THREE.ClampToEdgeWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.anisotropy = 8;
+
+  const bumpMap = new THREE.CanvasTexture(bumpCanvas);
+  bumpMap.wrapS = THREE.ClampToEdgeWrapping;
+  bumpMap.wrapT = THREE.RepeatWrapping;
+  bumpMap.anisotropy = 8;
+
+  const roughnessMap = new THREE.CanvasTexture(roughCanvas);
+  roughnessMap.wrapS = THREE.ClampToEdgeWrapping;
+  roughnessMap.wrapT = THREE.RepeatWrapping;
+
+  return { map, bumpMap, roughnessMap };
+}
+
+function createLegTextures(preset, hasSock) {
+  const W = 512, H = 256;
+  const colCanvas = document.createElement('canvas');
+  colCanvas.width = W; colCanvas.height = H;
+  const colCtx = colCanvas.getContext('2d');
+  const colImg = colCtx.createImageData(W, H);
+  const cD = colImg.data;
+
+  const [br, bg, bb] = preset.base;
+  const [hr, hg, hb] = preset.highlight;
+  const [pr, pg, pb] = preset.points;
+
+  for (let y = 0; y < H; y++) {
+    const v = y / H;
+    const th = v * Math.PI * 2;
+    for (let x = 0; x < W; x++) {
+      // u = 0 (upper shoulder/hip root) -> u = 1 (coronary band above hoof)
+      const u = x / W;
+      const idx = (y * W + x) * 4;
+      const grain = coatNoise.n2(u * 95, v * 160 + u * 8);
+      const streak = coatNoise.n2(u * 30, v * 120);
+      const edgeN = (coatNoise.n2(u * 25 + Math.cos(th), Math.sin(th) * 6) - 0.5) * 0.08;
+
+      // Upper thigh/shoulder matches body coat; transitions smoothly into darker lower-leg points below knee/hock!
+      const pointBlend = smoothstep(0.36, 0.72, u + edgeN);
+      const hi = Math.pow(Math.max(0, Math.sin(th)), 1.6) * 0.25 * (1 - pointBlend);
+      let r = lerp(lerp(br, hr, hi), pr, pointBlend);
+      let g = lerp(lerp(bg, hg, hi), pg, pointBlend);
+      let b = lerp(lerp(bb, hb, hi), pb, pointBlend);
+
+      // Optional crisp white sock / pastern marking
+      if (hasSock) {
+        const sockStart = preset.pinto ? 0.54 : 0.73;
+        const sockMask = smoothstep(sockStart, sockStart + 0.06, u + edgeN * 0.7);
+        r = lerp(r, 236, sockMask);
+        g = lerp(g, 232, sockMask);
+        b = lerp(b, 224, sockMask);
+      }
+
+      const mod = 0.92 + grain * 0.14 + (streak - 0.5) * 0.06;
+      cD[idx] = clamp(r * mod, 0, 255);
+      cD[idx + 1] = clamp(g * mod, 0, 255);
+      cD[idx + 2] = clamp(b * mod, 0, 255);
+      cD[idx + 3] = 255;
+    }
+  }
+  colCtx.putImageData(colImg, 0, 0);
+  const map = new THREE.CanvasTexture(colCanvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = THREE.ClampToEdgeWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.anisotropy = 8;
+  return map;
+}
+
+function createHoofTextures(hoofHex) {
+  const W = 256, H = 256;
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const ctx = c.getContext('2d');
+  const col = new THREE.Color(hoofHex);
+  const cr = col.r * 255, cg = col.g * 255, cb = col.b * 255;
+  const img = ctx.createImageData(W, H);
+  const d = img.data;
+  for (let y = 0; y < H; y++) {
+    const v = y / H; // 0 = coronary top, 1 = bottom ground edge
+    for (let x = 0; x < W; x++) {
+      const u = x / W;
+      const idx = (y * W + x) * 4;
+      const vertGrain = coatNoise.n2(u * 130, v * 12);
+      const ring = Math.sin(v * 34 + coatNoise.n2(u * 12, v * 8) * 2.5) * 0.06;
+      const topPale = (1 - smoothstep(0.0, 0.22, v)) * 0.25;
+      const dustyEdge = smoothstep(0.76, 1.0, v) * 0.22;
+      const m = 0.84 + vertGrain * 0.28 + ring;
+      d[idx] = clamp(lerp(cr * m + topPale * 48, 118, dustyEdge), 0, 255);
+      d[idx + 1] = clamp(lerp(cg * m + topPale * 44, 108, dustyEdge), 0, 255);
+      d[idx + 2] = clamp(lerp(cb * m + topPale * 38, 92, dustyEdge), 0, 255);
+      d[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  const map = new THREE.CanvasTexture(c);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = THREE.RepeatWrapping;
+  return map;
+}
+
+function createEyeTexture() {
+  const S = 256;
+  const c = document.createElement('canvas'); c.width = S; c.height = S;
+  const ctx = c.getContext('2d');
+  const cx = S / 2, cy = S / 2;
+
+  // Dark scleral background with subtle warm-grey sclera edges
+  ctx.fillStyle = '#201814';
+  ctx.fillRect(0, 0, S, S);
+  const scl = ctx.createRadialGradient(cx, cy, S * 0.28, cx, cy, S * 0.49);
+  scl.addColorStop(0, '#1e1510');
+  scl.addColorStop(0.72, '#3d3028');
+  scl.addColorStop(0.9, '#c2b6a6');
+  scl.addColorStop(1, '#827060');
+  ctx.fillStyle = scl;
+  ctx.fillRect(0, 0, S, S);
+
+  // Warm rich equine amber-mahogany iris
+  const irisR = S * 0.34;
+  const ig = ctx.createRadialGradient(cx, cy, irisR * 0.25, cx, cy, irisR);
+  ig.addColorStop(0, '#3a1d0b');
+  ig.addColorStop(0.55, '#592d10');
+  ig.addColorStop(0.84, '#2e1608');
+  ig.addColorStop(1, '#120904');
+  ctx.beginPath(); ctx.arc(cx, cy, irisR, 0, Math.PI * 2); ctx.fillStyle = ig; ctx.fill();
+
+  // Radial iris fibers
+  const rng = mulberry32(991);
+  ctx.save();
+  ctx.translate(cx, cy);
+  for (let i = 0; i < 110; i++) {
+    const ang = (i / 110) * Math.PI * 2 + (rng() - 0.5) * 0.05;
+    ctx.strokeStyle = `rgba(${110 + rng() * 55}, ${62 + rng() * 30}, ${24 + rng() * 14}, ${0.14 + rng() * 0.16})`;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(ang) * irisR * 0.34, Math.sin(ang) * irisR * 0.34);
+    ctx.lineTo(Math.cos(ang) * irisR * 0.94, Math.sin(ang) * irisR * 0.94);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Anatomically accurate HORIZONTAL OVAL equine pupil!
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.fillStyle = '#050406';
+  ctx.beginPath();
+  ctx.ellipse(0, 0, irisR * 0.56, irisR * 0.30, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // Subtle corpora nigra (granula iridica) edge along upper pupil rim
+  ctx.fillStyle = '#090605';
+  for (let k = -2; k <= 2; k++) {
+    ctx.beginPath();
+    ctx.arc(k * 5.2, -irisR * 0.27, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createHairCardTexture(baseHex, hiHex) {
+  const W = 256, H = 512;
+  const colC = document.createElement('canvas'); colC.width = W; colC.height = H;
+  const cCtx = colC.getContext('2d');
+  const alpC = document.createElement('canvas'); alpC.width = W; alpC.height = H;
+  const aCtx = alpC.getContext('2d');
+
+  cCtx.fillStyle = baseHex;
+  cCtx.fillRect(0, 0, W, H);
+  aCtx.fillStyle = '#000';
+  aCtx.fillRect(0, 0, W, H);
+
+  const rng = mulberry32(5512);
+  const c0 = new THREE.Color(baseHex);
+  const c1 = new THREE.Color(hiHex);
+  const tmp = new THREE.Color();
+
+  // Paint 220 fine tapered silky hair fibers with natural wispy pointed ends (never blunt!)
+  for (let i = 0; i < 220; i++) {
+    const uNorm = (i / 219) * 0.86 + 0.07 + (rng() - 0.5) * 0.04;
+    const x0 = clamp(uNorm, 0.04, 0.96) * W;
+    // Center fibers reach full length; side fibers taper off much shorter -> natural pointed feather tip!
+    const centerBell = Math.pow(Math.max(0, 1 - Math.abs(uNorm * 2 - 1)), 0.72);
+    const len = H * (0.28 + 0.71 * centerBell * (0.68 + 0.32 * rng()));
+    const sway = (rng() - 0.5) * 26;
+    const drift = (0.5 - uNorm) * 22; // converge gently toward a natural lock tip!
+    const lw = 1.2 + rng() * 2.4;
+
+    tmp.copy(c0).lerp(c1, Math.pow(rng(), 1.3) * 0.85);
+    const grad = cCtx.createLinearGradient(0, 0, 0, len);
+    grad.addColorStop(0, '#' + c0.clone().multiplyScalar(0.62).getHexString());
+    grad.addColorStop(0.28, '#' + tmp.getHexString());
+    grad.addColorStop(0.62, '#' + tmp.clone().lerp(c1, 0.32).getHexString());
+    grad.addColorStop(1, '#' + c0.clone().lerp(c1, 0.15).getHexString());
+
+    cCtx.strokeStyle = grad;
+    cCtx.lineWidth = lw;
+    cCtx.lineCap = 'round';
+    cCtx.beginPath();
+    cCtx.moveTo(x0, 0);
+    cCtx.bezierCurveTo(
+      x0 + sway * 0.35 + drift * 0.2, len * 0.33,
+      x0 - sway * 0.30 + drift * 0.65, len * 0.68,
+      x0 + sway * 0.25 + drift, len
+    );
+    cCtx.stroke();
+
+    const aGrad = aCtx.createLinearGradient(0, 0, 0, len);
+    aGrad.addColorStop(0, 'rgba(255,255,255,0.96)');
+    aGrad.addColorStop(0.55, 'rgba(255,255,255,0.92)');
+    aGrad.addColorStop(0.84, 'rgba(255,255,255,0.55)');
+    aGrad.addColorStop(1, 'rgba(255,255,255,0.0)');
+    aCtx.strokeStyle = aGrad;
+    aCtx.lineWidth = lw * 1.12;
+    aCtx.lineCap = 'round';
+    aCtx.beginPath();
+    aCtx.moveTo(x0, 0);
+    aCtx.bezierCurveTo(
+      x0 + sway * 0.35 + drift * 0.2, len * 0.33,
+      x0 - sway * 0.30 + drift * 0.65, len * 0.68,
+      x0 + sway * 0.25 + drift, len
+    );
+    aCtx.stroke();
+  }
+
+  const map = new THREE.CanvasTexture(colC);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 4;
+  const alphaMap = new THREE.CanvasTexture(alpC);
+  alphaMap.anisotropy = 4;
+  return { map, alphaMap };
+}
+
+function createMeadowGroundTexture() {
+  const S = 512;
+  const c = document.createElement('canvas'); c.width = S; c.height = S;
+  const ctx = c.getContext('2d');
+  const img = ctx.createImageData(S, S);
+  const d = img.data;
+  const gn = makeNoise2D(7001);
+  // Tileable periodic evaluation on torus
+  for (let y = 0; y < S; y++) {
+    const ty = (y / S) * Math.PI * 2;
+    const cy = Math.cos(ty), sy = Math.sin(ty);
+    for (let x = 0; x < S; x++) {
+      const tx = (x / S) * Math.PI * 2;
+      const cx = Math.cos(tx), sx = Math.sin(tx);
+      const n1 = gn.fbm(cx * 2.2 + 4.0, cy * 2.2 + 4.0, 3);
+      const n2 = gn.fbm(sx * 5.0 + cx * 2.0 + 10, sy * 5.0 + cy * 2.0 + 10, 3);
+      const blade = gn.n2((x / S) * 90, (y / S) * 90);
+      const dry = smoothstep(0.55, 0.85, n1);
+      const idx = (y * S + x) * 4;
+      const r = lerp(52, 92, dry) + (n2 - 0.5) * 24 + (blade - 0.5) * 18;
+      const g = lerp(78, 102, dry) + (n2 - 0.5) * 26 + (blade - 0.5) * 22;
+      const b = lerp(34, 48, dry) + (n2 - 0.5) * 14 + (blade - 0.5) * 10;
+      d[idx] = clamp(r, 20, 145);
+      d[idx + 1] = clamp(g, 35, 160);
+      d[idx + 2] = clamp(b, 14, 85);
+      d[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(22, 22);
+  tex.anisotropy = 8;
+  return tex;
+}
+
+// ============================================================================
+// 4. ANATOMICAL SKELETON DEFINITION (47 BONES)
+// ============================================================================
+function buildHorseSkeleton() {
+  const bones = [];
+  const map = {};
+  const worldPos = {};
+
+  function addBone(name, parentName, wx, wy, wz) {
+    const b = new THREE.Bone();
+    b.name = name;
+    worldPos[name] = new THREE.Vector3(wx, wy, wz);
+    if (parentName) {
+      const p = map[parentName];
+      const pw = worldPos[parentName];
+      b.position.set(wx - pw.x, wy - pw.y, wz - pw.z);
+      p.add(b);
+    } else {
+      b.position.set(wx, wy, wz);
+    }
+    bones.push(b);
+    map[name] = b;
+    return b;
+  }
+
+  // Spine -> Neck -> Head chain (Pelvis is root for natural hindquarter/rearing pivot!)
+  addBone('Pelvis',  null,      0,     1.36, -0.52);
+  addBone('Spine1',  'Pelvis',  0,     1.34, -0.20);
+  addBone('Spine2',  'Spine1',  0,     1.32,  0.12);
+  addBone('Spine3',  'Spine2',  0,     1.35,  0.44);
+  addBone('Neck1',   'Spine3',  0,     1.44,  0.60);
+  addBone('Neck2',   'Neck1',   0,     1.67,  0.79);
+  addBone('Neck3',   'Neck2',   0,     1.90,  0.96);
+  addBone('Head',    'Neck3',   0,     2.02,  1.05);
+  addBone('Jaw',     'Head',    0,     1.88,  1.07);
+  addBone('EarL',    'Head',    0.068, 2.06,  1.03);
+  addBone('EarR',    'Head',   -0.068, 2.06,  1.03);
+
+  // Tail chain (5 articulated segments)
+  addBone('Tail0',   'Pelvis',  0,     1.47, -0.82);
+  addBone('Tail1',   'Tail0',   0,     1.38, -0.94);
+  addBone('Tail2',   'Tail1',   0,     1.19, -1.01);
+  addBone('Tail3',   'Tail2',   0,     0.94, -1.04);
+  addBone('Tail4',   'Tail3',   0,     0.66, -1.05);
+
+  // Forelegs (Left = +X, Right = -X)
+  for (const [suf, s] of [['L', 1], ['R', -1]]) {
+    addBone('Shoulder' + suf,    'Spine3',            s * 0.185, 1.31,  0.56);
+    addBone('UpperArm' + suf,    'Shoulder' + suf,    s * 0.162, 0.99,  0.42);
+    addBone('Forearm' + suf,     'UpperArm' + suf,    s * 0.148, 0.51,  0.45);
+    addBone('ForeCannon' + suf,  'Forearm' + suf,     s * 0.145, 0.20,  0.455);
+    addBone('ForePastern' + suf, 'ForeCannon' + suf,  s * 0.145, 0.082, 0.545);
+    addBone('ForeHoof' + suf,    'ForePastern' + suf, s * 0.145, 0.00,  0.585);
+  }
+
+  // Hindlegs (Left = +X, Right = -X)
+  for (const [suf, s] of [['L', 1], ['R', -1]]) {
+    addBone('Hip' + suf,         'Pelvis',            s * 0.195, 1.35, -0.60);
+    addBone('Thigh' + suf,       'Hip' + suf,         s * 0.182, 1.00, -0.44);
+    addBone('Gaskin' + suf,      'Thigh' + suf,       s * 0.155, 0.56, -0.76);
+    addBone('HindCannon' + suf,  'Gaskin' + suf,      s * 0.150, 0.205,-0.73);
+    addBone('HindPastern' + suf, 'HindCannon' + suf,  s * 0.150, 0.082,-0.642);
+    addBone('HindHoof' + suf,    'HindPastern' + suf, s * 0.150, 0.00, -0.602);
+  }
+
+  const indexOf = {};
+  bones.forEach((b, i) => { indexOf[b.name] = i; });
+  map.Pelvis.updateMatrixWorld(true);
+  const skeleton = new THREE.Skeleton(bones);
+  return { skeleton, bones, map, worldPos, indexOf };
+}
+
+// ============================================================================
+// 5. ANATOMICAL MESH SCULPTING: UNIFIED BODY + NECK + HEAD
+// ============================================================================
+// Top-curve (dorsal) & Bottom-curve (ventral) profile landmarks along u in [0, 1]
+// Every landmark carefully calibrated to a 16.2hh Warmblood horse!
+const BODY_PROFILE = [
+  // u,     topY,  topZ,   botY,  botZ,   rx,   sharpTop, croupGroove, chestCleft, jawBulge
+  { u: 0.000, ty: 1.29, tz: -0.925, by: 1.25, bz: -0.925, rx: 0.025, st: 0.00, cg: 0.25, cc: 0.00, jb: 0.00 }, // Buttock cap center
+  { u: 0.018, ty: 1.45, tz: -0.890, by: 1.11, bz: -0.890, rx: 0.188, st: 0.00, cg: 0.52, cc: 0.00, jb: 0.00 }, // Upper buttocks
+  { u: 0.055, ty: 1.545,tz: -0.788, by: 1.03, bz: -0.788, rx: 0.270, st: 0.00, cg: 0.45, cc: 0.00, jb: 0.00 }, // Rear croup / tail dock
+  { u: 0.125, ty: 1.625,tz: -0.560, by: 1.00, bz: -0.580, rx: 0.298, st: 0.00, cg: 0.34, cc: 0.00, jb: 0.00 }, // Peak muscular croup
+  { u: 0.200, ty: 1.588,tz: -0.340, by: 0.965,bz: -0.355, rx: 0.272, st: 0.03, cg: 0.15, cc: 0.00, jb: 0.00 }, // Loin & tucked flank
+  { u: 0.285, ty: 1.535,tz: -0.060, by: 0.915,bz: -0.050, rx: 0.295, st: 0.06, cg: 0.06, cc: 0.00, jb: 0.00 }, // Saddle back & deep barrel
+  { u: 0.375, ty: 1.585,tz:  0.180, by: 0.895,bz:  0.220, rx: 0.294, st: 0.16, cg: 0.00, cc: 0.00, jb: 0.00 }, // Girth / front ribcage
+  { u: 0.445, ty: 1.678,tz:  0.355, by: 0.910,bz:  0.425, rx: 0.278, st: 0.32, cg: 0.00, cc: 0.10, jb: 0.00 }, // Prominent WITHERS peak & brisket
+  { u: 0.505, ty: 1.675,tz:  0.485, by: 0.985,bz:  0.665, rx: 0.262, st: 0.26, cg: 0.00, cc: 0.52, jb: 0.00 }, // Muscular pectoral chest
+  { u: 0.558, ty: 1.755,tz:  0.585, by: 1.165,bz:  0.790, rx: 0.204, st: 0.24, cg: 0.00, cc: 0.34, jb: 0.00 }, // Deep neck base / chest junction
+  { u: 0.620, ty: 1.872,tz:  0.700, by: 1.400,bz:  0.900, rx: 0.145, st: 0.28, cg: 0.00, cc: 0.04, jb: 0.00 }, // Lower arched muscular neck
+  { u: 0.688, ty: 1.988,tz:  0.835, by: 1.630,bz:  0.985, rx: 0.114, st: 0.24, cg: 0.00, cc: 0.00, jb: 0.00 }, // Mid-upper arched crest
+  { u: 0.748, ty: 2.055,tz:  0.955, by: 1.792,bz:  1.028, rx: 0.090, st: 0.14, cg: 0.00, cc: 0.00, jb: 0.00 }, // Upper neck
+  { u: 0.782, ty: 2.080,tz:  1.036, by: 1.835,bz:  1.030, rx: 0.086, st: 0.06, cg: 0.00, cc: 0.00, jb: 0.12 }, // POLL & clean throatlatch
+  { u: 0.806, ty: 2.062,tz:  1.088, by: 1.785,bz:  1.052, rx: 0.100, st: 0.02, cg: 0.00, cc: 0.00, jb: 0.52 }, // Smooth parotid / upper jowl transition
+  { u: 0.832, ty: 2.025,tz:  1.138, by: 1.735,bz:  1.088, rx: 0.113, st: 0.00, cg: 0.00, cc: 0.00, jb: 0.86 }, // Rounded muscular JOWLS (masseter)
+  { u: 0.868, ty: 1.965,tz:  1.200, by: 1.712,bz:  1.148, rx: 0.112, st: 0.00, cg: 0.00, cc: 0.00, jb: 0.55 }, // Broad forehead & EYE level
+  { u: 0.908, ty: 1.855,tz:  1.278, by: 1.665,bz:  1.216, rx: 0.082, st: 0.02, cg: 0.00, cc: 0.00, jb: 0.12 }, // Tapered facial crest / cheek
+  { u: 0.948, ty: 1.734,tz:  1.356, by: 1.588,bz:  1.284, rx: 0.070, st: 0.02, cg: 0.00, cc: 0.00, jb: 0.00 }, // Lower nasal bridge
+  { u: 0.976, ty: 1.656,tz:  1.408, by: 1.532,bz:  1.332, rx: 0.076, st: 0.00, cg: 0.00, cc: 0.00, jb: 0.00 }, // Soft velvety flared muzzle
+  { u: 0.992, ty: 1.608,tz:  1.430, by: 1.528,bz:  1.372, rx: 0.055, st: 0.00, cg: 0.00, cc: 0.00, jb: 0.00 }, // Upper & lower lips
+  { u: 1.000, ty: 1.578,tz:  1.420, by: 1.568,bz:  1.414, rx: 0.006, st: 0.00, cg: 0.00, cc: 0.00, jb: 0.00 }  // Muzzle tip closure
+];
+
+// Spine/Neck/Head bone longitudinal stations for smooth vertex skinning
+const SPINE_BONE_STATIONS = [
+  { name: 'Pelvis', u: 0.12 },
+  { name: 'Spine1', u: 0.24 },
+  { name: 'Spine2', u: 0.36 },
+  { name: 'Spine3', u: 0.48 },
+  { name: 'Neck1',  u: 0.58 },
+  { name: 'Neck2',  u: 0.67 },
+  { name: 'Neck3',  u: 0.76 },
+  { name: 'Head',   u: 0.88 }
+];
+
+function computeSpineWeights(u, x, y, z, cosT, indexOf) {
+  // Smooth cubic Gaussian weights along spine/neck/head
+  const scores = [];
+  for (let i = 0; i < SPINE_BONE_STATIONS.length; i++) {
+    const st = SPINE_BONE_STATIONS[i];
+    let sigma = 0.085;
+    if (st.name === 'Head') sigma = 0.075;
+    if (st.name === 'Neck3') sigma = 0.068;
+    // Clamp u past Head station so entire muzzle stays 100% rigid on Head (except lower jaw)
+    const dist = (st.name === 'Head' && u > st.u) ? 0 : Math.abs(u - st.u);
+    let w = Math.exp(-0.5 * (dist / sigma) * (dist / sigma));
+    if (st.name === 'Pelvis' && u < st.u) w = 1.0;
+    if (st.name !== 'Head' && u > 0.84) w *= (1 - smoothstep(0.84, 0.90, u));
+    if (w > 0.002) scores.push([indexOf[st.name], w]);
+  }
+
+  // Lower jaw influence for expressive chewing / whinnying / grazing
+  if (u > 0.81 && cosT < -0.18) {
+    const jawMask = smoothstep(0.81, 0.89, u) * smoothstep(-0.18, -0.58, cosT) * (1 - smoothstep(0.985, 1.0, u) * 0.5);
+    if (jawMask > 0.01) {
+      // Scale existing head weights down slightly and insert Jaw
+      for (const sc of scores) sc[1] *= (1 - jawMask * 0.88);
+      scores.push([indexOf['Jaw'], jawMask * 0.88]);
+    }
+  }
+
+  // Keep top 4 weights and normalize
+  scores.sort((a, b) => b[1] - a[1]);
+  const top = scores.slice(0, 4);
+  let sum = top.reduce((acc, s) => acc + s[1], 0);
+  if (sum < 1e-6) { top.push([indexOf['Pelvis'], 1]); sum = 1; }
+  const si = [0, 0, 0, 0], sw = [0, 0, 0, 0];
+  for (let i = 0; i < top.length; i++) {
+    si[i] = top[i][0];
+    sw[i] = top[i][1] / sum;
+  }
+  return { si, sw };
+}
+
+function buildBodyNeckHeadGeometry(rig) {
+  // Dense non-uniform longitudinal sampling (extra resolution at head/muzzle, chest, croup!)
+  const uList = [];
+  const addRange = (a, b, n) => {
+    for (let i = 0; i < n; i++) uList.push(lerp(a, b, i / n));
+  };
+  addRange(0.000, 0.080, 14); // Buttocks & rear croup
+  addRange(0.080, 0.480, 38); // Croup, loin, barrel, withers
+  addRange(0.480, 0.780, 34); // Chest & arched neck
+  addRange(0.780, 0.960, 36); // Poll, jowls, forehead, eyes, nasal bridge
+  addRange(0.960, 1.000, 18); // Muzzle, nostrils, lips
+  uList.push(1.0);
+
+  const rings = uList.length;
+  const segs = 52;
+  const verts = [];
+  const uvs = [];
+  const skinIndices = [];
+  const skinWeights = [];
+  const indices = [];
+
+  for (let i = 0; i < rings; i++) {
+    const u = uList[i];
+    const ty = sampleKeyframes(BODY_PROFILE, u, 'ty');
+    const tz = sampleKeyframes(BODY_PROFILE, u, 'tz');
+    const by = sampleKeyframes(BODY_PROFILE, u, 'by');
+    const bz = sampleKeyframes(BODY_PROFILE, u, 'bz');
+    const rxBase = sampleKeyframes(BODY_PROFILE, u, 'rx');
+    const st = sampleKeyframes(BODY_PROFILE, u, 'st');
+    const cg = sampleKeyframes(BODY_PROFILE, u, 'cg');
+    const cc = sampleKeyframes(BODY_PROFILE, u, 'cc');
+    const jb = sampleKeyframes(BODY_PROFILE, u, 'jb');
+
+    const cy = 0.5 * (ty + by);
+    const cz = 0.5 * (tz + bz);
+    const uy = 0.5 * (ty - by);
+    const uz = 0.5 * (tz - bz);
+    const ryLen = Math.hypot(uy, uz);
+    // Forward normal in YZ plane (perpendicular to Up vector)
+    const fy = -uz / Math.max(1e-5, ryLen);
+    const fz =  uy / Math.max(1e-5, ryLen);
+
+    for (let j = 0; j <= segs; j++) {
+      const v = j / segs;
+      const theta = v * Math.PI * 2;
+      const cosT = Math.cos(theta); // +1 dorsal top, -1 ventral bottom
+      const sinT = Math.sin(theta); // +1 left (+X), -1 right (-X)
+      const absSin = Math.abs(sinT);
+
+      // Start with organic super-elliptic equine cross-section
+      let rUp = cosT;
+      let rLat = sinT;
+      let fwdOff = 0;
+
+      // 1. Barrel / ribcage egg-shape: slightly broader in upper-mid ribs, sleeker toward sternum
+      const bodyZone = smoothstep(0.06, 0.16, u) * (1 - smoothstep(0.46, 0.56, u));
+      rLat *= 1.0 + bodyZone * (0.09 * Math.sin(Math.max(0, cosT + 0.35) * Math.PI) - 0.08 * Math.pow(Math.max(0, -cosT), 2));
+
+      // 2. Withers / neck crest sharp-yet-muscular dorsal ridge
+      if (st > 0.001) {
+        const topPinch = Math.pow(Math.max(0, cosT), 1.8) * st;
+        rLat *= (1 - topPinch * 0.42);
+        rUp += Math.pow(Math.max(0, cosT), 4.0) * st * 0.12;
+      }
+
+      // 3. Double-muscled "apple" croup & gluteal medial crease
+      if (cg > 0.001) {
+        const topCenter = Math.pow(Math.max(0, cosT), 5.0);
+        const sideLobe = Math.pow(Math.max(0, cosT), 1.4) * Math.pow(absSin, 1.2);
+        rUp += (sideLobe * 0.16 - topCenter * 0.095) * cg;
+        // Rear buttock twin-muscle contour
+        if (u < 0.08) {
+          const rearMask = 1 - smoothstep(0.0, 0.08, u);
+          fwdOff -= Math.pow(absSin, 1.3) * 0.025 * rearMask;
+          fwdOff += Math.pow(1 - absSin, 4.0) * 0.018 * rearMask;
+        }
+      }
+
+      // 4. Twin pectoral chest cushions + central chest furrow
+      if (cc > 0.001) {
+        const botMask = Math.pow(Math.max(0, -cosT), 1.3);
+        const pecLobes = botMask * Math.sin(absSin * Math.PI);
+        const pecFurrow = Math.pow(Math.max(0, -cosT), 3.0) * Math.pow(1 - absSin, 4.0);
+        fwdOff += (pecLobes * 0.042 - pecFurrow * 0.028) * cc;
+        rUp -= pecLobes * 0.08 * cc;
+      }
+
+      // 5. Neck jugular groove (subtle clean indentation along lower-side of neck)
+      const neckZone = smoothstep(0.56, 0.62, u) * (1 - smoothstep(0.74, 0.79, u));
+      if (neckZone > 0.001) {
+        const jug = gauss(cosT, -0.35, 0.25) * absSin;
+        rLat *= (1 - jug * 0.14 * neckZone);
+        // Clean defined windpipe ridge along ventral neck
+        const windpipe = Math.pow(Math.max(0, -cosT), 4.0);
+        rLat *= (1 - windpipe * 0.22 * neckZone);
+      }
+
+      // 6. HEAD SCULPTING (Forehead, Jowls/Mandible, Eye Sockets, Facial Crest, Nostrils, Lips!)
+      const headZone = smoothstep(0.78, 0.82, u);
+      if (headZone > 0.001) {
+        // Broad flat forehead at top, tapering to slender nasal bridge
+        const foreheadZone = gauss(u, 0.865, 0.035);
+        const flatForehead = Math.pow(Math.max(0, cosT), 2.0) * foreheadZone;
+        rLat *= (1 + flatForehead * 0.14);
+        rUp -= Math.pow(Math.max(0, cosT), 6.0) * foreheadZone * 0.05;
+
+        // Iconic equine JOWL (rounded masseter cheek disk) + hollowed intermandibular space underneath!
+        if (jb > 0.001) {
+          const jowlLobe = gauss(cosT, -0.52, 0.34) * Math.pow(absSin, 0.75);
+          rLat *= (1 + jowlLobe * 0.26 * jb);
+          rUp -= jowlLobe * 0.22 * jb;
+          // Hollowed groove between left & right jawbones underneath!
+          const underHollow = Math.pow(Math.max(0, -cosT), 5.0) * Math.pow(1 - absSin, 3.0);
+          rUp += underHollow * 0.26 * jb;
+        }
+
+        // Slender intermandibular hollow along lower jaw toward chin
+        const jawChannel = smoothstep(0.86, 0.90, u) * (1 - smoothstep(0.955, 0.985, u));
+        if (jawChannel > 0.001) {
+          const botMid = Math.pow(Math.max(0, -cosT), 3.0) * Math.pow(1 - absSin, 2.2);
+          rUp += botMid * 0.18 * jawChannel;
+          // Crisp facial crest (zygomatic ridge) along mid-side cheek
+          const crest = gauss(cosT, 0.12, 0.18) * absSin;
+          rLat *= (1 + crest * 0.12 * jawChannel);
+        }
+
+        // Supraorbital bony arch & recessed eye socket (eyes at u ~ 0.868, cosT ~ 0.44)
+        const browRidge = gauss(u, 0.862, 0.018) * gauss(cosT, 0.68, 0.14) * absSin;
+        rLat *= (1 + browRidge * 0.17);
+        rUp += browRidge * 0.08;
+        const eyeSocket = gauss(u, 0.869, 0.015) * gauss(cosT, 0.44, 0.18) * smoothstep(0.55, 0.95, absSin);
+        rLat *= (1 - eyeSocket * 0.16);
+        // Subtle "salt cellar" (supraorbital fossa) depression just behind eye
+        const saltCellar = gauss(u, 0.840, 0.015) * gauss(cosT, 0.62, 0.16) * absSin;
+        rLat *= (1 - saltCellar * 0.11);
+
+        // Sculpted FLARED NOSTRILS (raised alar rims + recessed dark interior cavity!)
+        const nostrilRim = gauss(u, 0.972, 0.013) * gauss(cosT, 0.24, 0.26) * smoothstep(0.45, 0.92, absSin);
+        const nostrilHole = gauss(u, 0.975, 0.0085) * gauss(cosT, 0.20, 0.16) * smoothstep(0.60, 0.92, absSin);
+        rLat *= (1 + nostrilRim * 0.24 - nostrilHole * 0.34);
+        fwdOff += nostrilRim * 0.012 - nostrilHole * 0.022;
+
+        // Soft overhanging UPPER LIP, recessed MOUTH CLEFT, rounded CHIN
+        const lipZone = smoothstep(0.972, 0.996, u);
+        if (lipZone > 0.001) {
+          const upperLip = Math.pow(Math.max(0, cosT + 0.15), 1.6) * lipZone;
+          const mouthCleft = gauss(cosT, -0.36, 0.16) * smoothstep(0.974, 0.992, u);
+          const chinPad = gauss(cosT, -0.78, 0.22) * smoothstep(0.970, 0.993, u);
+          fwdOff += upperLip * 0.018 - mouthCleft * 0.024 + chinPad * 0.010;
+          rLat *= (1 - mouthCleft * 0.12);
+        }
+      }
+
+      // 7. Subtle anatomical shoulder blade (scapula) & rib fullness on torso
+      const scap = gauss(u, 0.44, 0.045) * gauss(cosT, 0.25, 0.35) * smoothstep(0.65, 1.0, absSin);
+      rLat *= (1 + scap * 0.065);
+
+      const px = rxBase * rLat;
+      const py = cy + uy * rUp + fy * fwdOff;
+      const pz = cz + uz * rUp + fz * fwdOff;
+
+      verts.push(px, py, pz);
+      uvs.push(u, v);
+
+      const { si, sw } = computeSpineWeights(u, px, py, pz, cosT, rig.indexOf);
+      skinIndices.push(si[0], si[1], si[2], si[3]);
+      skinWeights.push(sw[0], sw[1], sw[2], sw[3]);
+    }
+  }
+
+  const stride = segs + 1;
+  for (let i = 0; i < rings - 1; i++) {
+    for (let j = 0; j < segs; j++) {
+      const a = i * stride + j;
+      const b = (i + 1) * stride + j;
+      const c = (i + 1) * stride + (j + 1);
+      const d = i * stride + (j + 1);
+      // Outward-facing CCW winding: (b-a) is +Z, (d-a) is +X at top => (b-a)x(d-a) = +Y outward!
+      indices.push(a, b, c);
+      indices.push(a, c, d);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(skinIndices, 4));
+  geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(skinWeights, 4));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+// ============================================================================
+// 6. ANATOMICAL LIMB SCULPTING (4 LEGS + SCULPTED HOOVES & HORSESHOES)
+// ============================================================================
+function buildLegGeometries(side, isFront, rig) {
+  const suf = side > 0 ? 'L' : 'R';
+  // Define centerline & anatomical cross-section keyframes from t = 0 (root inside shoulder/croup) to t = 1 (coronary band)
+  const keys = isFront ? [
+    // t,     x,            y,     z,     rx,    rz,    tendon
+    { u: 0.00, x: side * 0.040, y: 1.38, z: 0.44, rx: 0.015, rz: 0.035, td: 0.0 }, // Deep internal root inside ribcage
+    { u: 0.08, x: side * 0.115, y: 1.29, z: 0.48, rx: 0.078, rz: 0.135, td: 0.0 }, // Flush inside shoulder wall
+    { u: 0.18, x: side * 0.148, y: 1.15, z: 0.47, rx: 0.090, rz: 0.132, td: 0.0 }, // Smooth triceps/shoulder blend
+    { u: 0.29, x: side * 0.156, y: 0.99, z: 0.432,rx: 0.079, rz: 0.104, td: 0.1 }, // ELBOW
+    { u: 0.42, x: side * 0.152, y: 0.78, z: 0.446,rx: 0.068, rz: 0.085, td: 0.15}, // Muscular forearm
+    { u: 0.54, x: side * 0.149, y: 0.58, z: 0.452,rx: 0.048, rz: 0.056, td: 0.25}, // Lower forearm taper
+    { u: 0.59, x: side * 0.148, y: 0.51, z: 0.450,rx: 0.049, rz: 0.061, td: 0.55}, // KNEE (carpus + accessory carpal)
+    { u: 0.65, x: side * 0.146, y: 0.41, z: 0.453,rx: 0.032, rz: 0.046, td: 0.95}, // Upper CANNON + flexor tendon
+    { u: 0.76, x: side * 0.145, y: 0.26, z: 0.455,rx: 0.030, rz: 0.044, td: 0.95}, // Lower cannon
+    { u: 0.815,x: side * 0.145, y: 0.20, z: 0.455,rx: 0.041, rz: 0.052, td: 0.65}, // FETLOCK joint
+    { u: 0.88, x: side * 0.145, y: 0.14, z: 0.502,rx: 0.032, rz: 0.036, td: 0.20}, // Sloped PASTERN
+    { u: 0.96, x: side * 0.145, y: 0.092,z: 0.540,rx: 0.042, rz: 0.045, td: 0.0 }, // Lower pastern flare
+    { u: 1.00, x: side * 0.145, y: 0.078,z: 0.550,rx: 0.049, rz: 0.053, td: 0.0 }  // Coronary band rim
+  ] : [
+    // Hindleg: flush croup transition -> sweeping muscular thigh -> stifle -> gaskin + Achilles -> angular hock
+    { u: 0.00, x: side * 0.045, y: 1.39, z: -0.60, rx: 0.020, rz: 0.045, td: 0.0 }, // Deep internal root inside croup
+    { u: 0.09, x: side * 0.125, y: 1.29, z: -0.60, rx: 0.096, rz: 0.168, td: 0.0 }, // Flush inside gluteal wall
+    { u: 0.19, x: side * 0.162, y: 1.14, z: -0.56, rx: 0.104, rz: 0.180, td: 0.0 }, // Powerful hamstring / thigh
+    { u: 0.30, x: side * 0.170, y: 0.99, z: -0.49, rx: 0.088, rz: 0.146, td: 0.15}, // STIFLE & flank fold
+    { u: 0.41, x: side * 0.162, y: 0.81, z: -0.59, rx: 0.068, rz: 0.108, td: 0.55}, // Muscular gaskin
+    { u: 0.51, x: side * 0.156, y: 0.65, z: -0.71, rx: 0.047, rz: 0.079, td: 1.05}, // Achilles tendon hollow!
+    { u: 0.57, x: side * 0.155, y: 0.56, z: -0.76, rx: 0.048, rz: 0.075, td: 1.15}, // HOCK (point of hock sharp back!)
+    { u: 0.64, x: side * 0.152, y: 0.43, z: -0.745,rx: 0.034, rz: 0.051, td: 0.95}, // Upper hind cannon
+    { u: 0.76, x: side * 0.150, y: 0.265,z: -0.733,rx: 0.031, rz: 0.046, td: 0.90}, // Lower hind cannon
+    { u: 0.82, x: side * 0.150, y: 0.205,z: -0.730,rx: 0.042, rz: 0.053, td: 0.65}, // Hind FETLOCK
+    { u: 0.89, x: side * 0.150, y: 0.142,z: -0.684,rx: 0.033, rz: 0.037, td: 0.20}, // Hind PASTERN
+    { u: 0.96, x: side * 0.150, y: 0.092,z: -0.648,rx: 0.041, rz: 0.046, td: 0.0 },
+    { u: 1.00, x: side * 0.150, y: 0.078,z: -0.638,rx: 0.047, rz: 0.054, td: 0.0 }  // Coronary band rim
+  ];
+
+  // Bone stations along limb parameter u for crisp anatomical joints with zero rubbery pinching!
+  const boneStations = isFront ? [
+    { name: 'Spine3',           u: 0.00, sig: 0.075 },
+    { name: 'Shoulder' + suf,   u: 0.14, sig: 0.095 },
+    { name: 'UpperArm' + suf,   u: 0.31, sig: 0.075 },
+    { name: 'Forearm' + suf,    u: 0.59, sig: 0.044 },
+    { name: 'ForeCannon' + suf, u: 0.815,sig: 0.036 },
+    { name: 'ForePastern' + suf,u: 0.95, sig: 0.034 }
+  ] : [
+    { name: 'Pelvis',           u: 0.00, sig: 0.075 },
+    { name: 'Hip' + suf,        u: 0.14, sig: 0.095 },
+    { name: 'Thigh' + suf,      u: 0.30, sig: 0.075 },
+    { name: 'Gaskin' + suf,     u: 0.57, sig: 0.044 },
+    { name: 'HindCannon' + suf, u: 0.82, sig: 0.036 },
+    { name: 'HindPastern' + suf,u: 0.95, sig: 0.034 }
+  ];
+
+  function legWeights(u) {
+    const scores = [];
+    for (const st of boneStations) {
+      const d = Math.abs(u - st.u);
+      const w = Math.exp(-0.5 * (d / st.sig) * (d / st.sig));
+      if (w > 0.002) scores.push([rig.indexOf[st.name], w]);
+    }
+    scores.sort((a, b) => b[1] - a[1]);
+    const top = scores.slice(0, 4);
+    const sum = top.reduce((a, b) => a + b[1], 0) || 1;
+    const si = [0, 0, 0, 0], sw = [0, 0, 0, 0];
+    for (let i = 0; i < top.length; i++) { si[i] = top[i][0]; sw[i] = top[i][1] / sum; }
+    return { si, sw };
+  }
+
+  const rings = 64, segs = 28;
+  const verts = [], uvs = [], skinIndices = [], skinWeights = [], indices = [];
+
+  for (let i = 0; i <= rings; i++) {
+    const u = i / rings;
+    const cx = sampleKeyframes(keys, u, 'x');
+    const cy = sampleKeyframes(keys, u, 'y');
+    const cz = sampleKeyframes(keys, u, 'z');
+    const rx = sampleKeyframes(keys, u, 'rx');
+    const rz = sampleKeyframes(keys, u, 'rz');
+    const td = sampleKeyframes(keys, u, 'td');
+
+    // Compute local tangent for clean perpendicular slice tilt (avoiding vertical pancaking on sloped pastern/gaskin!)
+    const uPrev = Math.max(0, u - 0.01), uNext = Math.min(1, u + 0.01);
+    const ty = sampleKeyframes(keys, uNext, 'y') - sampleKeyframes(keys, uPrev, 'y');
+    const tz = sampleKeyframes(keys, uNext, 'z') - sampleKeyframes(keys, uPrev, 'z');
+    const tLen = Math.hypot(ty, tz) || 1;
+    // Local forward vector in YZ plane (perpendicular to downward tangent):
+    // tangent points roughly (0, -1, tz/tLen), so forward = (-ty/tLen -> +Z, tz/tLen -> +Y)
+    const fz = -ty / tLen;
+    const fy =  tz / tLen;
+
+    const { si, sw } = legWeights(u);
+
+    for (let j = 0; j <= segs; j++) {
+      const v = j / segs;
+      const th = v * Math.PI * 2;
+      const cosT = Math.cos(th); // +1 front (+Z), -1 back (-Z)
+      const sinT = Math.sin(th); // +1 left (+X), -1 right (-X)
+      const absSin = Math.abs(sinT);
+
+      let lx = rx * sinT;
+      let lf = rz * cosT;
+
+      // Sculpt crisp flexor / Achilles tendon ridge behind cannon & hock, with side concavity!
+      if (td > 0.05) {
+        // Side indentation groove between bone in front and tendon in back
+        const sideGroove = gauss(cosT, -0.35, 0.28) * Math.pow(absSin, 1.4);
+        lx *= (1 - sideGroove * 0.26 * Math.min(1, td));
+        // Sharp posterior point of hock / accessory carpal / sesamoid bump
+        const backPeak = Math.pow(Math.max(0, -cosT), 4.0);
+        lf -= backPeak * rz * 0.24 * td;
+      }
+
+      // Flank skin web blending smoothly forward at stifle on hindlegs
+      if (!isFront && u > 0.16 && u < 0.36 && cosT > 0.1) {
+        const web = gauss(u, 0.27, 0.065) * Math.pow(Math.max(0, cosT), 1.6);
+        lf += web * 0.055;
+      }
+
+      // Coronary band slight organic roll at u ~ 0.98
+      const corRoll = gauss(u, 0.985, 0.02) * 0.004;
+      lx *= (1 + corRoll / Math.max(0.02, rx));
+      lf *= (1 + corRoll / Math.max(0.02, rz));
+
+      const px = cx + lx;
+      const py = cy + fy * lf;
+      const pz = cz + fz * lf;
+
+      verts.push(px, py, pz);
+      uvs.push(u, v);
+      skinIndices.push(si[0], si[1], si[2], si[3]);
+      skinWeights.push(sw[0], sw[1], sw[2], sw[3]);
+    }
+  }
+
+  const stride = segs + 1;
+  for (let i = 0; i < rings; i++) {
+    for (let j = 0; j < segs; j++) {
+      const a = i * stride + j;
+      const b = (i + 1) * stride + j;
+      const c = (i + 1) * stride + (j + 1);
+      const d = i * stride + (j + 1);
+      indices.push(a, b, c);
+      indices.push(a, c, d);
+    }
+  }
+
+  const legGeo = new THREE.BufferGeometry();
+  legGeo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+  legGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  legGeo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(skinIndices, 4));
+  legGeo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(skinWeights, 4));
+  legGeo.setIndex(indices);
+  legGeo.computeVertexNormals();
+
+  // ---- SCULPTED HOOF + SOLE + HORSESHOE (100% rigid on Hoof bone) ----
+  const hoofBoneIdx = rig.indexOf[(isFront ? 'ForeHoof' : 'HindHoof') + suf];
+  const pasternBoneIdx = rig.indexOf[(isFront ? 'ForePastern' : 'HindPastern') + suf];
+  const hcx = isFront ? side * 0.145 : side * 0.150;
+  const topZ = isFront ? 0.550 : -0.638;
+  const botZ = isFront ? 0.588 : -0.600;
+  const hSegs = 28, hRings = 10;
+  const hVerts = [], hUvs = [], hSI = [], hSW = [], hIdx = [];
+
+  for (let i = 0; i <= hRings; i++) {
+    const t = i / hRings; // 0 = coronary band, 1 = ground plane Y = 0
+    // Coronary band is tilted: higher in front (toe ~0.092), lower at heel (~0.052)!
+    const rx = lerp(isFront ? 0.049 : 0.047, isFront ? 0.062 : 0.057, t);
+    const rz = lerp(isFront ? 0.053 : 0.054, isFront ? 0.066 : 0.068, t);
+    const cz = lerp(topZ, botZ, t);
+    for (let j = 0; j <= hSegs; j++) {
+      const v = j / hSegs;
+      const th = v * Math.PI * 2;
+      const cosT = Math.cos(th); // +1 toe, -1 heel
+      const sinT = Math.sin(th);
+      // Toe is slightly pointed on hind hooves, rounder on front hooves; heels pinch slightly inward
+      const heelPinch = Math.pow(Math.max(0, -cosT), 2.5) * 0.12;
+      const toeShape = (!isFront && cosT > 0) ? 1 + 0.08 * Math.pow(cosT, 3) : 1.0;
+      const px = hcx + rx * sinT * (1 - heelPinch);
+      const pz = cz + rz * cosT * toeShape;
+      // Height tapers smoothly from coronary band (sloped higher at toe, lower at heel) down to flat Y = 0.002
+      const corY = 0.072 + cosT * 0.018;
+      const py = lerp(corY, 0.001, t);
+
+      hVerts.push(px, py, pz);
+      hUvs.push(v, t);
+      // Top ring blends gently with Pastern so coronary seam never cracks!
+      const wP = (1 - smoothstep(0.0, 0.35, t)) * 0.45;
+      hSI.push(hoofBoneIdx, pasternBoneIdx, 0, 0);
+      hSW.push(1 - wP, wP, 0, 0);
+    }
+  }
+  const hStride = hSegs + 1;
+  for (let i = 0; i < hRings; i++) {
+    for (let j = 0; j < hSegs; j++) {
+      const a = i * hStride + j, b = (i + 1) * hStride + j;
+      const c = (i + 1) * hStride + (j + 1), d = i * hStride + (j + 1);
+      hIdx.push(a, b, c, a, c, d);
+    }
+  }
+  // Recessed sole cap at bottom of hoof (so rearing shows solid sculpted hooves!)
+  const soleCenterIdx = hVerts.length / 3;
+  hVerts.push(hcx, 0.014, botZ - 0.004);
+  hUvs.push(0.5, 0.95);
+  hSI.push(hoofBoneIdx, 0, 0, 0);
+  hSW.push(1, 0, 0, 0);
+  const botStart = hRings * hStride;
+  for (let j = 0; j < hSegs; j++) {
+    hIdx.push(botStart + j, soleCenterIdx, botStart + j + 1);
+  }
+
+  const hoofGeo = new THREE.BufferGeometry();
+  hoofGeo.setAttribute('position', new THREE.Float32BufferAttribute(hVerts, 3));
+  hoofGeo.setAttribute('uv', new THREE.Float32BufferAttribute(hUvs, 2));
+  hoofGeo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(hSI, 4));
+  hoofGeo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(hSW, 4));
+  hoofGeo.setIndex(hIdx);
+  hoofGeo.computeVertexNormals();
+
+  return { legGeo, hoofGeo };
+}
+
+// ============================================================================
+// 7. SCULPTED CONCAVE EARS, EXPRESSIVE EYES & EYELIDS
+// ============================================================================
+function buildEarGeometry(side, rig) {
+  // Sculpted tulip/leaf-shaped equine ear with concave inner pinna, skinned to EarL/EarR
+  const earBone = rig.indexOf[side > 0 ? 'EarL' : 'EarR'];
+  const headBone = rig.indexOf['Head'];
+  const base = rig.worldPos[side > 0 ? 'EarL' : 'EarR'];
+
+  const uSegs = 16, vSegs = 18;
+  const verts = [], uvs = [], si = [], sw = [], indices = [];
+
+  for (let i = 0; i <= uSegs; i++) {
+    const u = i / uSegs; // 0 = base at skull, 1 = curved ear tip
+    const width = Math.sin(Math.pow(u, 0.62) * Math.PI) * 0.036 + (1 - u) * 0.014;
+    const depth = Math.sin(Math.pow(u, 0.65) * Math.PI) * 0.022 + (1 - u) * 0.014;
+    const len = u * 0.165;
+    // Slight elegant inward curve at tip + alert forward-upward tilt
+    const offX = side * (u * 0.044 - Math.pow(u, 2.4) * 0.018);
+    const offY = len * 0.94;
+    const offZ = len * 0.28 + Math.sin(u * Math.PI) * 0.008;
+
+    for (let j = 0; j <= vSegs; j++) {
+      const v = j / vSegs;
+      const th = v * Math.PI * 2;
+      const cosT = Math.cos(th); // +1 front/inner hollow, -1 back outer shell
+      const sinT = Math.sin(th); // lateral
+
+      let lx = sinT * width;
+      let lz = cosT * depth;
+      // Hollow out the front face (cosT > 0) to form authentic concave equine pinna!
+      if (cosT > 0) {
+        const hollow = Math.sin(u * Math.PI) * Math.pow(cosT, 1.3);
+        lz -= hollow * 0.020;
+      }
+      // Rotate ear opening ~26 deg outward
+      const yaw = side * 0.44;
+      const rx = lx * Math.cos(yaw) + lz * Math.sin(yaw);
+      const rz = -lx * Math.sin(yaw) + lz * Math.cos(yaw);
+
+      verts.push(base.x + offX + rx, base.y + offY - 0.012, base.z + offZ + rz);
+      // Map UV into upper head/ear coat zone (darker ear tips near u=1)
+      uvs.push(lerp(0.80, 0.94, u), 0.15 + v * 0.7);
+      const wHead = (1 - smoothstep(0.0, 0.25, u)) * 0.5;
+      si.push(earBone, headBone, 0, 0);
+      sw.push(1 - wHead, wHead, 0, 0);
+    }
+  }
+  const stride = vSegs + 1;
+  for (let i = 0; i < uSegs; i++) {
+    for (let j = 0; j < vSegs; j++) {
+      const a = i * stride + j, b = (i + 1) * stride + j;
+      const c = (i + 1) * stride + (j + 1), d = i * stride + (j + 1);
+      // Outward-facing CCW winding on ear: (b-a) goes +Y, (d-a) goes from +Z to +X => (b-a)x(d-a) = (+Y)x(+X) = -Z (inward!), so (a, c, b) is OUTWARD!
+      // Wait: check at th=0 (+Z front): d-a points +X, b-a points +Y. (d-a)x(b-a) = (+X)x(+Y) = +Z OUTWARD!
+      // Triangle (a, d, c): (d-a)x(c-a) = (+X)x(+Y) = +Z OUTWARD! And (a, c, b): (c-a)x(b-a) = (+X+Y)x(+Y) = +Z OUTWARD!
+      indices.push(a, c, b, a, d, c);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(si, 4));
+  geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(sw, 4));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function buildEyesAndLids(rig, coatMat) {
+  const headBone = rig.map['Head'];
+  const headW = rig.worldPos['Head'];
+  const eyeTex = createEyeTexture();
+
+  const irisMat = new THREE.MeshPhysicalMaterial({
+    map: eyeTex,
+    roughness: 0.06,
+    metalness: 0.02,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.03,
+    reflectivity: 1.0
+  });
+  const lidMat = new THREE.MeshStandardMaterial({
+    color: 0x261c17, roughness: 0.62, metalness: 0.0
+  });
+
+  const eyelids = [];
+  const eyeBalls = [];
+
+  for (const side of [1, -1]) {
+    // Exact anatomical position deeply nested inside sculpted orbital socket (u ~ 0.866, cosT ~ 0.44)
+    const wx = side * 0.076;
+    const wy = 1.900;
+    const wz = 1.188;
+
+    const eyeGroup = new THREE.Group();
+    eyeGroup.position.set(wx - headW.x, wy - headW.y, wz - headW.z);
+    // Equine eyes face outward ~65 deg and slightly forward & down along facial plane
+    eyeGroup.rotation.y = side * 1.14;
+    eyeGroup.rotation.x = 0.12;
+    headBone.add(eyeGroup);
+
+    // Glossy eyeball sphere nested inside socket (only front ~40% visible between lids!)
+    const ball = new THREE.Mesh(new THREE.SphereGeometry(0.0245, 24, 20), irisMat);
+    ball.scale.set(0.98, 0.94, 0.92);
+    ball.rotation.y = -Math.PI / 2;
+    eyeGroup.add(ball);
+    eyeBalls.push({ mesh: ball, side });
+
+    // Sculpted almond eyelid hoods cradling the eyeball cleanly
+    const upperLid = new THREE.Mesh(
+      new THREE.SphereGeometry(0.0268, 22, 12, 0, Math.PI * 2, 0, Math.PI * 0.50),
+      lidMat
+    );
+    upperLid.rotation.x = -0.32;
+    eyeGroup.add(upperLid);
+
+    const lowerLid = new THREE.Mesh(
+      new THREE.SphereGeometry(0.0264, 22, 10, 0, Math.PI * 2, Math.PI * 0.54, Math.PI * 0.46),
+      lidMat
+    );
+    lowerLid.rotation.x = 0.20;
+    eyeGroup.add(lowerLid);
+
+    // Subtle dark orbital rim ring framing the eye into the coat
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.024, 0.0045, 8, 22), lidMat);
+    rim.position.z = 0.005;
+    rim.scale.set(1.08, 0.88, 1.0);
+    eyeGroup.add(rim);
+
+    eyelids.push({ upper: upperLid, lower: lowerLid });
+  }
+  return { eyelids, eyeBalls };
+}
+
+// ============================================================================
+// 8. FLOWING MANE, FORELOCK, TAIL DOCK + CASCADE, AND FETLOCK FEATHERS
+// ============================================================================
+function buildHairSystems(rig, hairMat) {
+  const rng = mulberry32(2026);
+  const verts = [], uvs = [], si = [], sw = [], indices = [], phaseData = [];
+  let vOffset = 0;
+
+  // Helper to add a curved multi-segment ribbon card skinned to up to 4 bones
+  function addHairRibbon(pts, widths, sideVecs, boneWeightsPerPt, windScale) {
+    const n = pts.length;
+    for (let i = 0; i < n; i++) {
+      const t = i / (n - 1);
+      const p = pts[i];
+      const hw = widths[i] * 0.5;
+      const sv = sideVecs[i];
+      const bw = boneWeightsPerPt[i];
+
+      // Left and right edge vertices of ribbon
+      for (const s of [-1, 1]) {
+        verts.push(p.x + sv.x * hw * s, p.y + sv.y * hw * s, p.z + sv.z * hw * s);
+        uvs.push(s < 0 ? 0 : 1, t);
+        si.push(bw.i[0], bw.i[1], bw.i[2], bw.i[3]);
+        sw.push(bw.w[0], bw.w[1], bw.w[2], bw.w[3]);
+        phaseData.push(t, windScale, rng()); // unused directly here, stored in rest copy if needed
+      }
+    }
+    for (let i = 0; i < n - 1; i++) {
+      const a = vOffset + i * 2;
+      const b = a + 1;
+      const c = a + 2;
+      const d = a + 3;
+      indices.push(a, c, b, b, c, d);
+    }
+    vOffset += n * 2;
+  }
+
+  function neckBoneWeights(u) {
+    const stations = [
+      { idx: rig.indexOf['Spine3'], u: 0.46 },
+      { idx: rig.indexOf['Neck1'],  u: 0.56 },
+      { idx: rig.indexOf['Neck2'],  u: 0.66 },
+      { idx: rig.indexOf['Neck3'],  u: 0.74 },
+      { idx: rig.indexOf['Head'],   u: 0.81 }
+    ];
+    const sc = stations.map(st => [st.idx, Math.exp(-0.5 * Math.pow((u - st.u) / 0.08, 2))]);
+    sc.sort((a, b) => b[1] - a[1]);
+    const top = sc.slice(0, 4);
+    const sum = top.reduce((a, b) => a + b[1], 0) || 1;
+    return {
+      i: [top[0][0], top[1][0], top[2][0], top[3][0]],
+      w: [top[0][1] / sum, top[1][1] / sum, top[2][1] / sum, top[3][1] / sum]
+    };
+  }
+
+  // ---- A. LUSH FLOWING CREST MANE (~210 layered locks arcing cleanly OVER neck surface!) ----
+  // Helper: evaluate actual neck lateral half-width at (u, drop) so strands NEVER clip through neck!
+  function neckSurfaceX(u, yDrop) {
+    const rx = sampleKeyframes(BODY_PROFILE, u, 'rx');
+    const ty = sampleKeyframes(BODY_PROFILE, u, 'ty');
+    const by = sampleKeyframes(BODY_PROFILE, u, 'by');
+    const h = Math.max(0.08, ty - by);
+    // Normalized height from top (0) to bottom (1)
+    const yn = clamp(yDrop / h, 0, 1);
+    const cosT = 1 - yn * 2;
+    const sinT = Math.sqrt(Math.max(0.04, 1 - cosT * cosT));
+    return rx * sinT;
+  }
+
+  const maneCount = 240;
+  for (let m = 0; m < maneCount; m++) {
+    const frac = m / (maneCount - 1);
+    const u = lerp(0.452, 0.784, frac);
+    const ty = sampleKeyframes(BODY_PROFILE, u, 'ty');
+    const tz = sampleKeyframes(BODY_PROFILE, u, 'tz');
+    const layer = m % 3;
+    // Lush full cascade hugging the hero left side (+X) cleanly with ZERO floating gaps against sky!
+    const drapeSide = 1;
+    const archLen = Math.sin(Math.pow(frac, 0.82) * Math.PI) * 0.25 + 0.14;
+    const lockLen = archLen * (0.76 + rng() * 0.46);
+    const lockW = 0.038 + rng() * 0.022;
+    const segs = 8;
+    const pts = [], widths = [], sideVecs = [], bws = [];
+    const bw = neckBoneWeights(u);
+
+    const wavePh = rng() * Math.PI * 2;
+    const zJitter = (rng() - 0.5) * 0.014;
+    // Hug close to neck surface (0.008..0.024m) so no sky gap ever peeks through!
+    const clearance = 0.008 + layer * 0.008 + rng() * 0.005;
+
+    for (let k = 0; k <= segs; k++) {
+      const t = k / segs;
+      const lift = Math.sin(Math.min(1, t * 3.0) * Math.PI) * 0.016 * (1 - t);
+      const drop = Math.pow(t, 1.26) * lockLen;
+      const backSweep = -Math.pow(t, 1.12) * (0.068 + 0.042 * (1 - frac)) + Math.sin(t * 5.2 + wavePh) * 0.008 * t;
+      const uAt = clamp(u - backSweep * 0.35, 0.44, 0.784);
+      const surfX = neckSurfaceX(uAt, Math.max(0, drop - 0.015));
+      const rootArc = smoothstep(0.0, 0.26, t);
+      // Root embeds slightly (-0.008) cleanly inside dorsal crest, arching flush over the neck!
+      const px = drapeSide * (rootArc * (surfX + clearance) - (1 - rootArc) * 0.006);
+      const py = ty - 0.010 * (1 - rootArc) + lift - drop;
+
+      pts.push(new THREE.Vector3(px, py, tz + zJitter + backSweep));
+      widths.push(lockW * (1.0 - 0.42 * t * t));
+      const tilt = (layer - 1) * 0.20;
+      sideVecs.push(new THREE.Vector3(drapeSide * tilt, 0.44, 0.89).normalize());
+      bws.push(bw);
+    }
+    addHairRibbon(pts, widths, sideVecs, bws, 0.65 + layer * 0.2);
+  }
+
+  // ---- B. GRACEFUL PARTED FORELOCK (~38 tapered wisps swept subtly to left, revealing forehead star!) ----
+  const headBw = { i: [rig.indexOf['Head'], rig.indexOf['Neck3'], 0, 0], w: [0.94, 0.06, 0, 0] };
+  for (let f = 0; f < 38; f++) {
+    const spread = ((f / 37) - 0.5) * 2; // -1..1
+    // Taper sharply toward center tip -> diamond-shaped natural equine forelock, NEVER a blunt fringe!
+    const centerBell = Math.pow(1 - Math.abs(spread), 0.75);
+    const lockLen = (0.11 + centerBell * 0.16) * (0.82 + rng() * 0.34);
+    const lockW = 0.019 + rng() * 0.011;
+    const segs = 7;
+    const pts = [], widths = [], sideVecs = [], bws = [];
+    const sweepBias = 0.022; // gentle natural drape toward left (+X) matching mane side
+    for (let k = 0; k <= segs; k++) {
+      const t = k / segs;
+      const uFace = lerp(0.786, 0.890, t * (lockLen / 0.28));
+      const fyTop = sampleKeyframes(BODY_PROFILE, Math.min(0.95, uFace), 'ty');
+      const fzTop = sampleKeyframes(BODY_PROFILE, Math.min(0.95, uFace), 'tz');
+      const rootEmbed = (1 - smoothstep(0.0, 0.22, t)) * -0.008;
+      const liftOff = rootEmbed + smoothstep(0.0, 0.25, t) * (0.009 + Math.sin(t * Math.PI) * 0.010 + (f % 3) * 0.003);
+      // Taper gently toward a soft point at tip!
+      const tipConverge = lerp(1.0, 0.38, t * t);
+      const x = spread * (0.018 + Math.pow(t, 0.75) * 0.032) * tipConverge + sweepBias * Math.pow(t, 1.3) + Math.sin(t * 4.5 + f) * 0.004 * t;
+      pts.push(new THREE.Vector3(x, fyTop + liftOff * 0.65, fzTop + liftOff * 0.78));
+      widths.push(lockW * (1 - 0.68 * t));
+      sideVecs.push(new THREE.Vector3(1, -0.05 * spread, -0.15 * spread).normalize());
+      bws.push(headBw);
+    }
+    addHairRibbon(pts, widths, sideVecs, bws, 0.5);
+  }
+
+  // ---- C. LUSH LONG CASCADING TAIL (~168 feathered ribbons with gracefully tapered silky end!) ----
+  const tailBones = ['Tail0', 'Tail1', 'Tail2', 'Tail3', 'Tail4'].map(n => rig.indexOf[n]);
+  const tailPtsBase = ['Tail0', 'Tail1', 'Tail2', 'Tail3', 'Tail4'].map(n => rig.worldPos[n]);
+
+  function sampleTailCenter(t) {
+    const seg = t * (tailPtsBase.length - 1);
+    const i0 = Math.min(tailPtsBase.length - 2, Math.floor(seg));
+    const f = seg - i0;
+    return new THREE.Vector3().lerpVectors(tailPtsBase[i0], tailPtsBase[i0 + 1], f);
+  }
+  function tailWeightsAt(t) {
+    const sc = tailBones.map((idx, k) => {
+      const kt = k / (tailBones.length - 1);
+      return [idx, Math.exp(-0.5 * Math.pow((t - kt) / 0.24, 2))];
+    });
+    sc.sort((a, b) => b[1] - a[1]);
+    const top = sc.slice(0, 4);
+    const sum = top.reduce((a, b) => a + b[1], 0) || 1;
+    return {
+      i: [top[0][0], top[1][0], top[2][0], top[3][0]],
+      w: [top[0][1] / sum, top[1][1] / sum, top[2][1] / sum, top[3][1] / sum]
+    };
+  }
+
+  const tailCount = 168;
+  for (let m = 0; m < tailCount; m++) {
+    const ang = (m / tailCount) * Math.PI * 2 + (rng() - 0.5) * 0.22;
+    const ringLayer = (m % 4) / 3;
+    const startT = rng() * 0.24;
+    // Inner core extends longest (delicate wispy tip down to Y~0.34), outer layers taper higher -> natural feathered plume!
+    const endT = lerp(1.30, 0.78, ringLayer * 0.72) + (rng() - 0.5) * 0.24;
+    const lockW = 0.042 + rng() * 0.026;
+    const segs = 10;
+    const pts = [], widths = [], sideVecs = [], bws = [];
+    const waveP = rng() * Math.PI * 2;
+
+    for (let k = 0; k <= segs; k++) {
+      const f = k / segs;
+      const tRaw = lerp(startT, endT, f);
+      const t = Math.min(1, tRaw);
+      const c = sampleTailCenter(t);
+      const extraDrop = Math.max(0, tRaw - 1) * 0.78;
+      // Full, lush upper/mid tail tapering smoothly into a silky point at the bottom!
+      const tipPinch = 1 - 0.65 * Math.pow(Math.max(0, (f - 0.45) / 0.55), 1.4);
+      const radius = (0.018 + Math.sin(Math.pow(f, 0.60) * Math.PI * 0.85) * (0.046 + ringLayer * 0.046)) * tipPinch;
+      const wx = Math.cos(ang) * radius + Math.sin(f * 5.2 + waveP) * 0.012 * f;
+      const wz = Math.sin(ang) * radius * 0.88 - Math.pow(f, 1.35) * 0.036;
+
+      pts.push(new THREE.Vector3(c.x + wx, c.y - extraDrop, c.z + wz));
+      widths.push(lockW * (0.85 + 0.30 * Math.sin(f * Math.PI)) * (1 - 0.58 * f * f));
+      sideVecs.push(new THREE.Vector3(-Math.sin(ang), 0.06, Math.cos(ang)).normalize());
+      bws.push(tailWeightsAt(t));
+    }
+    addHairRibbon(pts, widths, sideVecs, bws, 0.85 + ringLayer * 0.25);
+  }
+
+  // ---- D. FETLOCK FEATHER TUFTS (subtle wispy hair behind each fetlock!) ----
+  for (const isFront of [true, false]) {
+    for (const side of [1, -1]) {
+      const suf = side > 0 ? 'L' : 'R';
+      const bIdx = rig.indexOf[(isFront ? 'ForeCannon' : 'HindCannon') + suf];
+      const bp = rig.worldPos[(isFront ? 'ForeCannon' : 'HindCannon') + suf];
+      const fbw = { i: [bIdx, 0, 0, 0], w: [1, 0, 0, 0] };
+      for (let k = 0; k < 5; k++) {
+        const off = ((k / 4) - 0.5) * 0.028;
+        const pts = [
+          new THREE.Vector3(bp.x + off, bp.y + 0.01, bp.z - 0.034),
+          new THREE.Vector3(bp.x + off * 1.2, bp.y - 0.035, bp.z - 0.048),
+          new THREE.Vector3(bp.x + off * 1.4, bp.y - 0.082, bp.z - 0.050)
+        ];
+        addHairRibbon(pts, [0.022, 0.026, 0.014],
+          [new THREE.Vector3(1, 0, 0), new THREE.Vector3(1, 0, 0), new THREE.Vector3(1, 0, 0)],
+          [fbw, fbw, fbw], 0.25);
+      }
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(si, 4));
+  geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(sw, 4));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+
+  // Solid sculpted muscular tail dock core inside the upper tail hair (so no gaps ever show at the root!)
+  const dockGeo = buildTailDockGeometry(rig);
+
+  const hairMesh = new THREE.SkinnedMesh(geo, hairMat);
+  hairMesh.bind(rig.skeleton);
+  hairMesh.castShadow = true;
+  hairMesh.receiveShadow = true;
+  hairMesh.frustumCulled = false;
+
+  return { hairMesh, dockGeo };
+}
+
+function buildTailDockGeometry(rig) {
+  const pts = ['Tail0', 'Tail1', 'Tail2'].map(n => rig.worldPos[n]);
+  const bIdxs = ['Pelvis', 'Tail0', 'Tail1', 'Tail2'].map(n => rig.indexOf[n]);
+  const rings = 14, segs = 14;
+  const verts = [], uvs = [], si = [], sw = [], indices = [];
+  for (let i = 0; i <= rings; i++) {
+    const t = i / rings;
+    const p = t < 0.5
+      ? new THREE.Vector3().lerpVectors(pts[0], pts[1], t * 2)
+      : new THREE.Vector3().lerpVectors(pts[1], pts[2], (t - 0.5) * 2);
+    const r = lerp(0.052, 0.018, t);
+    // Tangent approx
+    const pN = t < 0.95 ? (t < 0.5 ? pts[1] : pts[2]) : pts[2];
+    const dir = new THREE.Vector3().subVectors(pN, pts[0]).normalize();
+    const right = new THREE.Vector3(1, 0, 0);
+    const fwd = new THREE.Vector3().crossVectors(right, dir).normalize();
+    for (let j = 0; j <= segs; j++) {
+      const th = (j / segs) * Math.PI * 2;
+      const vx = p.x + Math.sin(th) * r;
+      const vy = p.y + fwd.y * Math.cos(th) * r;
+      const vz = p.z + fwd.z * Math.cos(th) * r + (1 - t) * 0.025;
+      verts.push(vx, vy, vz);
+      uvs.push(t, j / segs);
+      const w0 = (1 - smoothstep(0, 0.3, t)) * 0.5;
+      const w1 = gauss(t, 0.25, 0.25);
+      const w2 = gauss(t, 0.65, 0.28);
+      const w3 = smoothstep(0.6, 1.0, t);
+      const s = w0 + w1 + w2 + w3;
+      si.push(bIdxs[0], bIdxs[1], bIdxs[2], bIdxs[3]);
+      sw.push(w0 / s, w1 / s, w2 / s, w3 / s);
+    }
+  }
+  const stride = segs + 1;
+  for (let i = 0; i < rings; i++) {
+    for (let j = 0; j < segs; j++) {
+      const a = i * stride + j, b = (i + 1) * stride + j;
+      const c = (i + 1) * stride + (j + 1), d = i * stride + (j + 1);
+      indices.push(a, b, c, a, c, d);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(si, 4));
+  geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(sw, 4));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+// ============================================================================
+// 9. OPTIONAL ENGLISH LEATHER BRIDLE (PRECISION-FITTED TO HEAD SPLINE)
+// ============================================================================
+function buildEnglishBridle(rig) {
+  const group = new THREE.Group();
+  const headBone = rig.map['Head'];
+  const hw = rig.worldPos['Head'];
+  const leatherMat = new THREE.MeshPhysicalMaterial({
+    color: 0x24140c, roughness: 0.36, metalness: 0.04, clearcoat: 0.32, clearcoatRoughness: 0.45
+  });
+  const metalMat = new THREE.MeshStandardMaterial({
+    color: 0xd8d6d0, roughness: 0.22, metalness: 0.92
+  });
+  const brassMat = new THREE.MeshStandardMaterial({
+    color: 0xd4a64a, roughness: 0.26, metalness: 0.88
+  });
+
+  function sampleRingPoint(u, theta, extraR = 0.004) {
+    const ty = sampleKeyframes(BODY_PROFILE, u, 'ty');
+    const tz = sampleKeyframes(BODY_PROFILE, u, 'tz');
+    const by = sampleKeyframes(BODY_PROFILE, u, 'by');
+    const bz = sampleKeyframes(BODY_PROFILE, u, 'bz');
+    const rx = sampleKeyframes(BODY_PROFILE, u, 'rx');
+    const cy = 0.5 * (ty + by), cz = 0.5 * (tz + bz);
+    const uy = 0.5 * (ty - by), uz = 0.5 * (tz - bz);
+    const ry = Math.hypot(uy, uz) || 1;
+    return new THREE.Vector3(
+      (rx + extraR) * Math.sin(theta) - hw.x,
+      cy + uy * (1 + extraR / ry) * Math.cos(theta) - hw.y,
+      cz + uz * (1 + extraR / ry) * Math.cos(theta) - hw.z
+    );
+  }
+
+  function addStrap(points, radius = 0.006, closed = false, mat = leatherMat, tubularSegs = 28) {
+    const curve = new THREE.CatmullRomCurve3(points, closed);
+    const mesh = new THREE.Mesh(new THREE.TubeGeometry(curve, closed ? 40 : tubularSegs, radius, 8, closed), mat);
+    mesh.castShadow = true;
+    group.add(mesh);
+  }
+
+  // Cavesson noseband looping around u = 0.935
+  const nosePts = [];
+  for (let k = 0; k < 18; k++) nosePts.push(sampleRingPoint(0.935, (k / 18) * Math.PI * 2, 0.006));
+  addStrap(nosePts, 0.0068, true);
+
+  // Browband across forehead at u = 0.835
+  const browPts = [];
+  for (let k = -6; k <= 6; k++) browPts.push(sampleRingPoint(0.832, (k / 6) * 1.48, 0.007));
+  addStrap(browPts, 0.006, false);
+
+  // Crownpiece behind poll at u = 0.785 + cheekpieces down to bit rings
+  const crownPts = [];
+  for (let k = -6; k <= 6; k++) crownPts.push(sampleRingPoint(0.790, (k / 6) * 1.45, 0.007));
+  addStrap(crownPts, 0.0065, false);
+
+  // Throatlatch
+  const throatPts = [];
+  for (let k = 0; k < 16; k++) {
+    const ang = Math.PI * 0.45 + (k / 15) * Math.PI * 1.1;
+    throatPts.push(sampleRingPoint(0.790, ang, 0.010));
+  }
+  addStrap(throatPts, 0.0045, false);
+
+  // Cheekpieces & Stainless Snaffle Bit Rings on both sides (cleanly hugging outside facial crest!)
+  for (const s of [1, -1]) {
+    const cheekPts = [
+      sampleRingPoint(0.795, s * 1.38, 0.011),
+      sampleRingPoint(0.845, s * 1.44, 0.016),
+      sampleRingPoint(0.905, s * 1.50, 0.016),
+      sampleRingPoint(0.938, s * 1.64, 0.012),
+      sampleRingPoint(0.964, s * 1.80, 0.009)
+    ];
+    addStrap(cheekPts, 0.0052, false);
+
+    // Snaffle Bit Ring at mouth corner
+    const bitPos = sampleRingPoint(0.966, s * 1.85, 0.010);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.024, 0.0038, 10, 22), metalMat);
+    ring.position.copy(bitPos);
+    ring.rotation.y = Math.PI / 2;
+    group.add(ring);
+
+    // Brass buckle accent on cheekpiece
+    const buck = new THREE.Mesh(new THREE.BoxGeometry(0.007, 0.016, 0.014), brassMat);
+    buck.position.copy(sampleRingPoint(0.880, s * 1.48, 0.017));
+    group.add(buck);
+  }
+
+  // Graceful curved leather reins draping naturally along the neck and resting snugly on the crest!
+  const reinPts = [
+    sampleRingPoint(0.966,  1.88, 0.015),
+    new THREE.Vector3( 0.125, -0.37,  0.06),
+    new THREE.Vector3( 0.158, -0.35, -0.14),
+    new THREE.Vector3( 0.145, -0.29, -0.31),
+    new THREE.Vector3( 0.075, -0.23, -0.41),
+    new THREE.Vector3( 0.000, -0.215,-0.44),
+    new THREE.Vector3(-0.075, -0.23, -0.41),
+    new THREE.Vector3(-0.145, -0.29, -0.31),
+    new THREE.Vector3(-0.158, -0.35, -0.14),
+    new THREE.Vector3(-0.125, -0.37,  0.06),
+    sampleRingPoint(0.966, -1.88, 0.015)
+  ];
+  addStrap(reinPts, 0.0052, false, leatherMat, 56);
+
+  group.visible = false;
+  headBone.add(group);
+  return group;
+}
+
+// ============================================================================
+// 10. COMPLETE HORSE ASSEMBLER
+// ============================================================================
+function createHorse() {
+  const root = new THREE.Group();
+  const rig = buildHorseSkeleton();
+  root.add(rig.map.Pelvis);
+
+  const initialPreset = COAT_PRESETS.bay;
+  const coatTex = createCoatTextures(initialPreset);
+
+  const bodyMat = new THREE.MeshPhysicalMaterial({
+    map: coatTex.map,
+    bumpMap: coatTex.bumpMap,
+    bumpScale: 0.0032,
+    roughnessMap: coatTex.roughnessMap,
+    roughness: 1.0,
+    metalness: 0.0,
+    sheen: 0.52,
+    sheenRoughness: 0.54,
+    sheenColor: new THREE.Color(initialPreset.sheen)
+  });
+
+  const bodyGeo = buildBodyNeckHeadGeometry(rig);
+  const bodyMesh = new THREE.SkinnedMesh(bodyGeo, bodyMat);
+  bodyMesh.name = 'HorseBody';
+  bodyMesh.bind(rig.skeleton);
+  bodyMesh.castShadow = true;
+  bodyMesh.receiveShadow = true;
+  bodyMesh.frustumCulled = false;
+  root.add(bodyMesh);
+
+  // Hoof material
+  const hoofMat = new THREE.MeshPhysicalMaterial({
+    map: createHoofTextures(initialPreset.hoof),
+    roughness: 0.36,
+    metalness: 0.05,
+    clearcoat: 0.35,
+    clearcoatRoughness: 0.42
+  });
+
+  // 4 Sculpted Legs + Hooves
+  const legDefs = [
+    { side:  1, isFront: true,  idx: 0 }, // FL
+    { side: -1, isFront: true,  idx: 1 }, // FR
+    { side:  1, isFront: false, idx: 2 }, // HL
+    { side: -1, isFront: false, idx: 3 }  // HR
+  ];
+  const legMats = [];
+  for (const ld of legDefs) {
+    const legMap = createLegTextures(initialPreset, initialPreset.socks[ld.idx]);
+    const legMat = new THREE.MeshPhysicalMaterial({
+      map: legMap,
+      bumpMap: coatTex.bumpMap,
+      bumpScale: 0.0026,
+      roughness: initialPreset.roughness + 0.04,
+      metalness: 0.0,
+      sheen: 0.44,
+      sheenRoughness: 0.58,
+      sheenColor: new THREE.Color(initialPreset.sheen)
+    });
+    legMats.push(legMat);
+
+    const { legGeo, hoofGeo } = buildLegGeometries(ld.side, ld.isFront, rig);
+    const legMesh = new THREE.SkinnedMesh(legGeo, legMat);
+    legMesh.bind(rig.skeleton);
+    legMesh.castShadow = true;
+    legMesh.receiveShadow = true;
+    legMesh.frustumCulled = false;
+    root.add(legMesh);
+
+    const hoofMesh = new THREE.SkinnedMesh(hoofGeo, hoofMat);
+    hoofMesh.bind(rig.skeleton);
+    hoofMesh.castShadow = true;
+    hoofMesh.receiveShadow = true;
+    hoofMesh.frustumCulled = false;
+    root.add(hoofMesh);
+  }
+
+  // Sculpted Ears
+  for (const side of [1, -1]) {
+    const earGeo = buildEarGeometry(side, rig);
+    const earMesh = new THREE.SkinnedMesh(earGeo, bodyMat);
+    earMesh.bind(rig.skeleton);
+    earMesh.castShadow = true;
+    earMesh.receiveShadow = true;
+    earMesh.frustumCulled = false;
+    root.add(earMesh);
+  }
+
+  // Eyes & Eyelids
+  const { eyelids, eyeBalls } = buildEyesAndLids(rig, bodyMat);
+
+  // Flowing Mane, Forelock, Tail & Fetlock Feathers
+  const hairTex = createHairCardTexture(initialPreset.mane, initialPreset.maneHi);
+  const hairMat = new THREE.MeshPhysicalMaterial({
+    map: hairTex.map,
+    alphaMap: hairTex.alphaMap,
+    alphaTest: 0.16,
+    side: THREE.DoubleSide,
+    roughness: 0.48,
+    metalness: 0.02,
+    sheen: 0.62,
+    sheenRoughness: 0.42,
+    sheenColor: new THREE.Color(initialPreset.maneHi)
+  });
+  const { hairMesh, dockGeo } = buildHairSystems(rig, hairMat);
+  root.add(hairMesh);
+
+  const dockMesh = new THREE.SkinnedMesh(dockGeo, bodyMat);
+  dockMesh.bind(rig.skeleton);
+  dockMesh.castShadow = true;
+  dockMesh.receiveShadow = true;
+  dockMesh.frustumCulled = false;
+  root.add(dockMesh);
+
+  // Optional English Bridle
+  const bridle = buildEnglishBridle(rig);
+
+  // Dynamic Coat Switcher
+  function setCoat(key) {
+    const preset = COAT_PRESETS[key];
+    if (!preset) return;
+    const nt = createCoatTextures(preset);
+    bodyMat.map?.dispose(); bodyMat.bumpMap?.dispose(); bodyMat.roughnessMap?.dispose();
+    bodyMat.map = nt.map;
+    bodyMat.bumpMap = nt.bumpMap;
+    bodyMat.roughnessMap = nt.roughnessMap;
+    bodyMat.sheenColor.setHex(preset.sheen);
+    bodyMat.needsUpdate = true;
+
+    legDefs.forEach((ld, i) => {
+      legMats[i].map?.dispose();
+      legMats[i].map = createLegTextures(preset, preset.socks[ld.idx]);
+      legMats[i].bumpMap = nt.bumpMap;
+      legMats[i].roughness = preset.roughness + 0.04;
+      legMats[i].sheenColor.setHex(preset.sheen);
+      legMats[i].needsUpdate = true;
+    });
+
+    hoofMat.map?.dispose();
+    hoofMat.map = createHoofTextures(preset.hoof);
+    hoofMat.needsUpdate = true;
+
+    const ht = createHairCardTexture(preset.mane, preset.maneHi);
+    hairMat.map?.dispose(); hairMat.alphaMap?.dispose();
+    hairMat.map = ht.map;
+    hairMat.alphaMap = ht.alphaMap;
+    hairMat.sheenColor.set(preset.maneHi);
+    hairMat.needsUpdate = true;
+  }
+
+  return { root, rig, eyelids, eyeBalls, bridle, bodyMesh, setCoat };
+}
+
+// ============================================================================
+// 11. BIOMECHANICAL ANIMATION ENGINE (GAITS, IDLE, GRAZE, REAR, GROUND SYNC)
+// ============================================================================
+const GAIT_CONFIG = {
+  stand:  { label: 'Stand',  key: '1', freq: 0.45, speed: 0.0  },
+  walk:   { label: 'Walk',   key: '2', freq: 0.92, speed: 1.55 },
+  trot:   { label: 'Trot',   key: '3', freq: 1.58, speed: 3.45 },
+  canter: { label: 'Canter', key: '4', freq: 1.88, speed: 5.85 },
+  gallop: { label: 'Gallop', key: '5', freq: 2.38, speed: 9.80 },
+  graze:  { label: 'Graze',  key: '6', freq: 0.35, speed: 0.0  },
+  rear:   { label: 'Rear',   key: '7', freq: 0.55, speed: 0.0  }
+};
+
+// Joint angle helper: returns rotation around X (pitch) for a limb's 5 joints in a locomotion cycle
+// NOTE on Three.js right-handed X-axis rotation (+Z forward, +Y up):
+//   Positive rx swings a downward-hanging bone BACKWARD (-Z)!
+//   Negative rx swings a downward-hanging bone FORWARD (+Z)!
+// Let's verify: v = (0, -1, 0), rotateX(+a): y' = -cos(a), z' = -sin(a) -> BACKWARD!
+// Therefore:
+//   - Foreleg swinging forward (protraction): Shoulder/UpperArm rx < 0
+//   - Foreleg knee flexion (folding cannon backward): Forearm rx > 0!
+//   - Foreleg fetlock flexion (folding pastern backward when lifted): ForeCannon rx > 0
+//   - Foreleg fetlock load-dorsiflexion (sinking under body weight in mid-stance): ForeCannon rx < 0!
+//   - Hindleg swinging forward (protraction): Hip rx < 0
+//   - Hindleg stifle flexion (bringing gaskin backward): Thigh rx > 0
+//   - Hindleg hock flexion (folding hind cannon FORWARD under belly!): Gaskin rx < 0!
+//   - Hindleg fetlock flexion (folding pastern back when lifted): HindCannon rx > 0!
+function evalForelegCycle(phase, gait) {
+  const p = ((phase % 1) + 1) % 1;
+  // Stance: p in [0.0, stanceEnd], Swing: p in [stanceEnd, 1.0]
+  if (gait === 'walk') {
+    const s = Math.sin(p * Math.PI * 2);
+    const c = Math.cos(p * Math.PI * 2);
+    const swing = smoothstep(0.58, 0.72, p) * (1 - smoothstep(0.92, 1.0, p));
+    const liftPeak = Math.sin(clamp((p - 0.56) / 0.44, 0, 1) * Math.PI);
+    const midStance = Math.sin(clamp(p / 0.58, 0, 1) * Math.PI);
+    return {
+      shoulder:  -0.16 * c + 0.05 * s,
+      elbow:      0.10 * s + 0.14 * liftPeak,
+      knee:       0.68 * Math.pow(liftPeak, 1.35) + 0.04 * swing,
+      fetlock:   -0.22 * midStance + 0.42 * liftPeak,
+      pastern:    0.10 * midStance - 0.16 * liftPeak
+    };
+  }
+  if (gait === 'trot') {
+    const c = Math.cos(p * Math.PI * 2);
+    const s = Math.sin(p * Math.PI * 2);
+    const lift = Math.sin(clamp((p - 0.45) / 0.55, 0, 1) * Math.PI);
+    const stance = Math.sin(clamp(p / 0.45, 0, 1) * Math.PI);
+    return {
+      shoulder:  -0.30 * c + 0.06 * s - 0.04,
+      elbow:      0.16 * s + 0.24 * lift,
+      knee:       1.08 * Math.pow(lift, 1.25),
+      fetlock:   -0.36 * stance + 0.58 * lift,
+      pastern:    0.18 * stance - 0.22 * lift
+    };
+  }
+  if (gait === 'canter') {
+    const c = Math.cos(p * Math.PI * 2);
+    const s = Math.sin(p * Math.PI * 2);
+    const lift = Math.sin(clamp((p - 0.44) / 0.56, 0, 1) * Math.PI);
+    const stance = Math.sin(clamp(p / 0.44, 0, 1) * Math.PI);
+    return {
+      shoulder:  -0.36 * c + 0.06 * s - 0.06,
+      elbow:      0.16 * s + 0.24 * lift,
+      knee:       1.04 * Math.pow(lift, 1.2),
+      fetlock:   -0.38 * stance + 0.55 * lift,
+      pastern:    0.18 * stance - 0.20 * lift
+    };
+  }
+  if (gait === 'gallop') {
+    const c = Math.cos(p * Math.PI * 2);
+    const s = Math.sin(p * Math.PI * 2);
+    const lift = Math.sin(clamp((p - 0.42) / 0.58, 0, 1) * Math.PI);
+    const stance = Math.sin(clamp(p / 0.42, 0, 1) * Math.PI);
+    return {
+      shoulder:  -0.46 * c + 0.10 * s - 0.10,
+      elbow:      0.20 * s + 0.26 * lift,
+      knee:       1.16 * Math.pow(lift, 1.18),
+      fetlock:   -0.44 * stance + 0.60 * lift,
+      pastern:    0.20 * stance - 0.22 * lift
+    };
+  }
+  return { shoulder: 0, elbow: 0, knee: 0, fetlock: 0, pastern: 0 };
+}
+
+function evalHindlegCycle(phase, gait) {
+  const p = ((phase % 1) + 1) % 1;
+  if (gait === 'walk') {
+    const c = Math.cos(p * Math.PI * 2);
+    const s = Math.sin(p * Math.PI * 2);
+    const lift = Math.sin(clamp((p - 0.56) / 0.44, 0, 1) * Math.PI);
+    const stance = Math.sin(clamp(p / 0.58, 0, 1) * Math.PI);
+    return {
+      hip:       -0.22 * c + 0.04 * s - 0.03,
+      stifle:     0.12 * lift - 0.05 * s,
+      hock:      -0.42 * Math.pow(lift, 1.25) + 0.10 * stance,
+      fetlock:   -0.20 * stance + 0.36 * lift,
+      pastern:    0.10 * stance - 0.14 * lift
+    };
+  }
+  if (gait === 'trot') {
+    const c = Math.cos(p * Math.PI * 2);
+    const s = Math.sin(p * Math.PI * 2);
+    const lift = Math.sin(clamp((p - 0.48) / 0.52, 0, 1) * Math.PI);
+    const stance = Math.sin(clamp(p / 0.48, 0, 1) * Math.PI);
+    return {
+      hip:       -0.32 * c + 0.05 * s - 0.06,
+      stifle:     0.16 * lift - 0.06 * s,
+      hock:      -0.62 * Math.pow(lift, 1.2) + 0.16 * stance,
+      fetlock:   -0.32 * stance + 0.48 * lift,
+      pastern:    0.16 * stance - 0.18 * lift
+    };
+  }
+  if (gait === 'canter') {
+    const c = Math.cos(p * Math.PI * 2);
+    const s = Math.sin(p * Math.PI * 2);
+    const lift = Math.sin(clamp((p - 0.48) / 0.52, 0, 1) * Math.PI);
+    const stance = Math.sin(clamp(p / 0.48, 0, 1) * Math.PI);
+    return {
+      hip:       -0.38 * c + 0.06 * s - 0.10,
+      stifle:     0.18 * lift - 0.08 * s,
+      hock:      -0.72 * Math.pow(lift, 1.18) + 0.22 * stance,
+      fetlock:   -0.38 * stance + 0.54 * lift,
+      pastern:    0.18 * stance - 0.20 * lift
+    };
+  }
+  if (gait === 'gallop') {
+    const c = Math.cos(p * Math.PI * 2);
+    const s = Math.sin(p * Math.PI * 2);
+    const lift = Math.sin(clamp((p - 0.48) / 0.52, 0, 1) * Math.PI);
+    const stance = Math.sin(clamp(p / 0.48, 0, 1) * Math.PI);
+    return {
+      hip:       -0.46 * c + 0.08 * s - 0.14,
+      stifle:     0.20 * lift - 0.10 * s,
+      hock:      -0.82 * Math.pow(lift, 1.15) + 0.28 * stance,
+      fetlock:   -0.42 * stance + 0.58 * lift,
+      pastern:    0.20 * stance - 0.22 * lift
+    };
+  }
+  return { hip: 0, stifle: 0, hock: 0, fetlock: 0, pastern: 0 };
+}
+
+class HorseAnimator {
+  constructor(horse, spawnDustCb) {
+    this.horse = horse;
+    this.rig = horse.rig;
+    this.spawnDust = spawnDustCb;
+
+    this.gait = 'stand';
+    this.prevGait = 'stand';
+    this.blend = 1.0;
+    this.phase = 0;
+    this.time = 0;
+    this.rearTime = 0;
+    this.speedMul = 1.0;
+    this.currentGroundSpeed = 0;
+
+    // Natural idle / interactive states
+    this.gazeEnabled = true;
+    this.targetGaze = { yaw: 0, pitch: 0 };
+    this.smoothGaze = { yaw: 0, pitch: 0 };
+    this.blinkTimer = 2.6;
+    this.blinkVal = 0;
+    this.nodImpulse = 0;
+    this.prevHoofLift = [false, false, false, false];
+
+    // Store bone rest transforms
+    this.restPos = {};
+    for (const b of this.rig.bones) this.restPos[b.name] = b.position.clone();
+    this.boneRotCurr = {};
+    for (const b of this.rig.bones) this.boneRotCurr[b.name] = new THREE.Euler(0, 0, 0);
+    this.pelvisOffsetCurr = new THREE.Vector3(0, 0, 0);
+  }
+
+  setGait(nextGait) {
+    if (!GAIT_CONFIG[nextGait]) return;
+    if (nextGait === this.gait && nextGait !== 'rear') return;
+    this.prevGait = this.gait;
+    this.gait = nextGait;
+    this.blend = 0.0;
+    if (nextGait === 'rear') this.rearTime = 0;
+  }
+
+  triggerNod() {
+    this.nodImpulse = 1.0;
+  }
+
+  // Evaluate pure target pose (bone rotations + pelvis offset) for a given gait
+  computeGaitPose(gait, phase, time) {
+    const rot = {};
+    const setR = (name, x = 0, y = 0, z = 0) => { rot[name] = [x, y, z]; };
+    const pelOff = [0, 0, 0]; // dx, dy, dz
+
+    const w2 = phase * Math.PI * 2;
+    const breath = Math.sin(time * 1.45);
+
+    if (gait === 'stand') {
+      // Alive, poised Warmblood stance with subtle breathing, gentle head curiosity, resting tail swish
+      const sway = Math.sin(time * 0.55) * 0.012;
+      const headTurn = Math.sin(time * 0.37) * 0.07;
+      const headNod = Math.sin(time * 0.85) * 0.025 + breath * 0.008;
+      pelOff[0] = sway;
+      pelOff[1] = breath * 0.004;
+      setR('Pelvis', 0, 0, -sway * 0.7);
+      setR('Spine1', breath * 0.006, 0, sway * 0.4);
+      setR('Spine2', -breath * 0.008, headTurn * 0.08, 0);
+      setR('Spine3', breath * 0.005, headTurn * 0.10, 0);
+      setR('Neck1', -0.02 + headNod * 0.5, headTurn * 0.35, 0);
+      setR('Neck2',  0.01 + headNod * 0.35, headTurn * 0.35, 0);
+      setR('Neck3',  0.02 + headNod * 0.25, headTurn * 0.25, 0);
+      setR('Head',  -0.02 + headNod * 0.4, headTurn * 0.3, 0);
+
+      // Gentle occasional resting right hind hoof cocked lightly
+      const restWave = smoothstep(0.55, 0.92, Math.sin(time * 0.24 - 0.8));
+      setR('HipR',        -0.06 * restWave, 0, 0);
+      setR('ThighR',       0.12 * restWave, 0, 0);
+      setR('GaskinR',     -0.14 * restWave, 0, 0);
+      setR('HindCannonR',  0.16 * restWave, 0, 0);
+
+      // Lazy tail swish
+      const swish = Math.sin(time * 1.15) * 0.08 + Math.pow(Math.max(0, Math.sin(time * 0.32)), 6) * Math.sin(time * 5.2) * 0.28;
+      setR('Tail0', 0.06, 0, swish * 0.7);
+      setR('Tail1', 0.04, 0, swish * 0.9);
+      setR('Tail2', 0.02, 0, swish * 1.1);
+      setR('Tail3', 0.00, 0, swish * 1.0);
+      setR('Tail4', 0.00, 0, swish * 0.8);
+    }
+    else if (gait === 'graze') {
+      // Peaceful grazing: one foreleg stepped forward, neck lowered all the way so velvety muzzle nibbles the grass!
+      const nibble = Math.sin(time * 4.2) * 0.028;
+      const sweep = Math.sin(time * 0.65) * 0.14;
+      pelOff[1] = -0.04;
+      setR('Pelvis', 0.07, 0, 0);
+      setR('Spine1', 0.04, 0, 0);
+      setR('Spine2', 0.05, 0, 0);
+      setR('Spine3', 0.09, sweep * 0.10, 0);
+      // Full natural downward neck reach from base of neck (Neck1 hinge) so muzzle touches right into grass!
+      setR('Neck1',  1.56, sweep * 0.35, 0);
+      setR('Neck2',  0.26, sweep * 0.28, 0);
+      setR('Neck3',  0.14, sweep * 0.20, 0);
+      setR('Head',  -0.58 + nibble, sweep * 0.18, 0);
+      setR('Jaw',    0.045 + Math.abs(Math.sin(time * 4.2)) * 0.08, 0, 0);
+
+      // Natural wide grazing triangle with ALL 4 hooves squarely planted on the meadow!
+      setR('ShoulderL', -0.16, 0, -0.05);
+      setR('UpperArmL',  0.02, 0, 0);
+      setR('ForearmL',   0.00, 0, 0);
+      setR('ForeCannonL',0.06, 0, 0);
+      setR('ShoulderR',  0.04, 0,  0.05);
+      setR('ForeCannonR',-0.04,0, 0);
+      setR('HipL', -0.07, 0, 0);
+      setR('HipR', -0.07, 0, 0);
+
+      const swish = Math.sin(time * 1.3) * 0.12;
+      setR('Tail0', 0.14, 0, swish);
+      setR('Tail1', 0.05, 0, swish * 1.1);
+      setR('Tail2', 0.02, 0, swish * 1.1);
+      setR('Tail3', 0.00, 0, swish * 0.9);
+    }
+    else if (gait === 'rear') {
+      // Dramatic, majestic rearing cycle (~3.8s loop: gather -> rise -> double paw -> descend -> recover)
+      const cyc = (this.rearTime % 3.8) / 3.8;
+      const gather = Math.sin(clamp(cyc / 0.18, 0, 1) * Math.PI) * 0.14;
+      const rise = smoothstep(0.14, 0.36, cyc) * (1 - smoothstep(0.72, 0.92, cyc));
+      const pawPhase = clamp((cyc - 0.32) / 0.44, 0, 1) * Math.PI * 4;
+      const pawL = rise * Math.sin(pawPhase);
+      const pawR = rise * Math.sin(pawPhase + Math.PI * 0.85);
+
+      pelOff[1] = -0.14 * rise - 0.05 * gather;
+      pelOff[2] = -0.10 * rise;
+      setR('Pelvis', -0.74 * rise + 0.08 * gather, 0, Math.sin(pawPhase * 0.5) * 0.035 * rise);
+      setR('Spine1', -0.07 * rise, 0, 0);
+      setR('Spine2', -0.05 * rise, 0, 0);
+      setR('Spine3',  0.04 * rise, 0, 0);
+
+      setR('Neck1',  0.24 * rise + 0.10 * gather, 0, 0);
+      setR('Neck2',  0.24 * rise, 0, 0);
+      setR('Neck3',  0.18 * rise, 0, 0);
+      setR('Head',   0.26 * rise, 0, 0);
+      setR('Jaw',    0.08 * rise, 0, 0);
+
+      for (const suf of ['L', 'R']) {
+        const sOff = suf === 'L' ? 0.03 : -0.03;
+        setR('Hip' + suf,         0.54 * rise + sOff * rise, 0, 0);
+        setR('Thigh' + suf,       0.38 * rise + 0.12 * gather, 0, 0);
+        setR('Gaskin' + suf,     -0.48 * rise - 0.14 * gather, 0, 0);
+        setR('HindCannon' + suf,  0.28 * rise, 0, 0);
+        setR('HindPastern' + suf, 0.05 * rise, 0, 0);
+      }
+
+      // Crisp muscular foreleg tuck & majestic pawing!
+      setR('ShoulderL',  -0.30 * rise - 0.22 * pawL, 0, 0);
+      setR('UpperArmL',   0.22 * rise + 0.12 * pawL, 0, 0);
+      setR('ForearmL',    1.26 * rise - 0.30 * pawL, 0, 0);
+      setR('ForeCannonL', 0.58 * rise - 0.16 * pawL, 0, 0);
+
+      setR('ShoulderR',  -0.34 * rise - 0.22 * pawR, 0, 0);
+      setR('UpperArmR',   0.20 * rise + 0.12 * pawR, 0, 0);
+      setR('ForearmR',    1.20 * rise - 0.30 * pawR, 0, 0);
+      setR('ForeCannonR', 0.54 * rise - 0.16 * pawR, 0, 0);
+
+      // Tail hangs naturally down behind buttocks
+      setR('Tail0', 0.72 * rise, 0, Math.sin(time * 3) * 0.08);
+      setR('Tail1', 0.12 * rise, 0, 0);
+      setR('Tail2', 0.04 * rise, 0, 0);
+    }
+    else {
+      // LOCOMOTION GAITS: walk, trot, canter, gallop
+      // Footfall phase offsets [FL, FR, HL, HR]
+      let offs;
+      if (gait === 'walk')        offs = [0.25, 0.75, 0.00, 0.50]; // 4-beat lateral: HL -> FL -> HR -> FR
+      else if (gait === 'trot')   offs = [0.50, 0.00, 0.00, 0.50]; // 2-beat diagonal: (HL+FR), (HR+FL)
+      else if (gait === 'canter') offs = [0.28, 0.56, 0.00, 0.26]; // 3-beat right lead: HL -> (HR+FL) -> FR -> suspension
+      else                        offs = [0.38, 0.54, 0.00, 0.15]; // 4-beat extended gallop + full suspension
+
+      const fL = evalForelegCycle(phase + offs[0], gait);
+      const fR = evalForelegCycle(phase + offs[1], gait);
+      const hL = evalHindlegCycle(phase + offs[2], gait);
+      const hR = evalHindlegCycle(phase + offs[3], gait);
+
+      setR('ShoulderL', fL.shoulder); setR('UpperArmL', fL.elbow); setR('ForearmL', fL.knee); setR('ForeCannonL', fL.fetlock); setR('ForePasternL', fL.pastern);
+      setR('ShoulderR', fR.shoulder); setR('UpperArmR', fR.elbow); setR('ForearmR', fR.knee); setR('ForeCannonR', fR.fetlock); setR('ForePasternR', fR.pastern);
+      setR('HipL', hL.hip); setR('ThighL', hL.stifle); setR('GaskinL', hL.hock); setR('HindCannonL', hL.fetlock); setR('HindPasternL', hL.pastern);
+      setR('HipR', hR.hip); setR('ThighR', hR.stifle); setR('GaskinR', hR.hock); setR('HindCannonR', hR.fetlock); setR('HindPasternR', hR.pastern);
+
+      // Torso, spine, neck, head & tail dynamics tailored per gait!
+      if (gait === 'walk') {
+        const b2 = Math.sin(w2 * 2);
+        const roll = Math.sin(w2) * 0.025;
+        pelOff[1] = 0.014 * Math.abs(Math.sin(w2));
+        setR('Pelvis', 0.015 * b2, Math.cos(w2) * 0.02, roll);
+        setR('Spine1', -0.012 * b2, -Math.cos(w2) * 0.02, -roll * 0.5);
+        setR('Spine2',  0.010 * b2, 0, -roll * 0.4);
+        setR('Spine3', -0.012 * b2, 0, roll * 0.3);
+        // Classic rhythmic horse walk head-nod (2 beats per stride!)
+        setR('Neck1',  0.08 + 0.055 * Math.sin(w2 * 2 - 0.6), 0, 0);
+        setR('Neck2',  0.03 + 0.035 * Math.sin(w2 * 2 - 0.9), 0, 0);
+        setR('Neck3', -0.02 + 0.025 * Math.sin(w2 * 2 - 1.1), 0, 0);
+        setR('Head',  -0.06 - 0.045 * Math.sin(w2 * 2 - 0.8), 0, 0);
+        // Relaxed swinging tail (POSITIVE rx swings tail BACKWARD -Z away from hindquarters!)
+        const tw = Math.sin(w2) * 0.11;
+        setR('Tail0',  0.14 + 0.04 * b2, 0, tw);
+        setR('Tail1',  0.06, 0, tw * 1.1);
+        setR('Tail2', -0.04, 0, tw * 1.2);
+        setR('Tail3', -0.04, 0, tw * 1.0);
+      }
+      else if (gait === 'trot') {
+        // Elastic 2-beat suspension bounce!
+        const bounce = Math.sin(w2 * 2 - 0.3);
+        pelOff[1] = 0.048 * Math.max(-0.3, bounce) + 0.015;
+        setR('Pelvis', 0.028 * bounce, 0, Math.sin(w2) * 0.028);
+        setR('Spine1', -0.02 * bounce, 0, 0);
+        setR('Spine2', -0.015 * bounce, 0, 0);
+        setR('Spine3',  0.02 * bounce, 0, 0);
+        // Proud, elevated dressage trot neck carriage!
+        setR('Neck1', -0.08 + 0.03 * bounce, 0, 0);
+        setR('Neck2',  0.04 + 0.02 * bounce, 0, 0);
+        setR('Neck3',  0.08, 0, 0);
+        setR('Head',   0.10 - 0.04 * bounce, 0, 0);
+        // Lively proudly flagged tail arching UP & BACKWARD!
+        const tw = Math.sin(w2) * 0.09;
+        setR('Tail0',  0.46 + 0.08 * bounce, 0, tw);
+        setR('Tail1',  0.18 + 0.08 * Math.sin(w2 * 2 - 1.0), 0, tw * 1.1);
+        setR('Tail2', -0.14 + 0.08 * Math.sin(w2 * 2 - 1.8), 0, tw * 1.1);
+        setR('Tail3', -0.16 + 0.08 * Math.sin(w2 * 2 - 2.4), 0, tw * 0.9);
+      }
+      else if (gait === 'canter') {
+        // Expressive 3-beat rocking-horse pitch + sweeping neck balance!
+        const rock = Math.sin(w2 - 0.4);
+        const susp = Math.sin(w2 + 0.9);
+        pelOff[1] = 0.075 * susp + 0.035;
+        setR('Pelvis', 0.11 * rock, 0.025, 0.025 * Math.cos(w2));
+        setR('Spine1', 0.06 * Math.sin(w2 - 0.8), 0, 0);
+        setR('Spine2', 0.04 * Math.sin(w2 - 1.1), 0, 0);
+        setR('Spine3', -0.04 * rock, 0, 0);
+        setR('Neck1',  0.12 - 0.12 * rock, 0, 0);
+        setR('Neck2',  0.06 - 0.08 * rock, 0, 0);
+        setR('Neck3',  0.04 - 0.05 * rock, 0, 0);
+        setR('Head',  -0.04 + 0.10 * rock, 0, 0);
+        // Flowing elevated tail wave trailing proudly behind!
+        setR('Tail0',  0.68 + 0.12 * Math.sin(w2 - 0.6), 0, Math.sin(w2) * 0.06);
+        setR('Tail1',  0.26 + 0.14 * Math.sin(w2 - 1.4), 0, 0);
+        setR('Tail2', -0.10 + 0.16 * Math.sin(w2 - 2.2), 0, 0);
+        setR('Tail3', -0.14 + 0.16 * Math.sin(w2 - 3.0), 0, 0);
+        setR('Tail4', -0.10 + 0.14 * Math.sin(w2 - 3.7), 0, 0);
+      }
+      else if (gait === 'gallop') {
+        // Full-out athletic 4-beat extended gallop with spine flexion & airborne suspension!
+        const rock = Math.sin(w2 - 0.35);
+        const flex = Math.cos(w2 - 0.4);
+        const susp = Math.sin(w2 + 1.05);
+        pelOff[1] = 0.115 * susp + 0.055;
+        setR('Pelvis', 0.15 * rock, 0.02, 0.03 * Math.cos(w2));
+        setR('Spine1', 0.10 * flex, 0, 0);
+        setR('Spine2', 0.07 * flex, 0, 0);
+        setR('Spine3', -0.06 * rock + 0.04 * flex, 0, 0);
+        // Neck stretched forward & lower for full-speed aerodynamics!
+        setR('Neck1',  0.32 - 0.13 * rock, 0, 0);
+        setR('Neck2',  0.16 - 0.09 * rock, 0, 0);
+        setR('Neck3',  0.04 - 0.05 * rock, 0, 0);
+        setR('Head',  -0.24 + 0.11 * rock, 0, 0);
+        // Ears swept slightly back at full speed!
+        setR('EarL', -0.28, -0.18,  0.12);
+        setR('EarR', -0.28,  0.18, -0.12);
+        // Tail streaming horizontally BACKWARD in the wind!
+        setR('Tail0',  0.96 + 0.14 * Math.sin(w2 - 0.5), 0, Math.sin(w2 * 2) * 0.05);
+        setR('Tail1',  0.34 + 0.16 * Math.sin(w2 - 1.3), 0, 0);
+        setR('Tail2',  0.04 + 0.18 * Math.sin(w2 - 2.1), 0, 0);
+        setR('Tail3', -0.08 + 0.20 * Math.sin(w2 - 2.9), 0, 0);
+        setR('Tail4', -0.10 + 0.18 * Math.sin(w2 - 3.6), 0, 0);
+      }
+    }
+
+    return { rot, pelOff };
+  }
+
+  update(dt) {
+    const sdt = dt * this.speedMul;
+    this.time += sdt;
+    if (this.gait === 'rear') this.rearTime += sdt;
+
+    const cfg = GAIT_CONFIG[this.gait];
+    const prevCfg = GAIT_CONFIG[this.prevGait];
+    this.blend = Math.min(1.0, this.blend + dt * 2.8);
+    const bT = smoothstep(0, 1, this.blend);
+
+    const effFreq = lerp(prevCfg.freq, cfg.freq, bT);
+    this.phase = (this.phase + sdt * effFreq) % 1000;
+    this.currentGroundSpeed = lerp(prevCfg.speed, cfg.speed, bT) * this.speedMul;
+
+    const poseB = this.computeGaitPose(this.gait, this.phase, this.time);
+    const poseA = bT < 0.999 ? this.computeGaitPose(this.prevGait, this.phase, this.time) : poseB;
+
+    // Smooth gaze tracking & interactive head nod
+    const gazeWeight = (this.gait === 'stand' || this.gait === 'walk') && this.gazeEnabled ? 1.0 : 0.15;
+    this.smoothGaze.yaw = lerp(this.smoothGaze.yaw, this.targetGaze.yaw * gazeWeight, 1 - Math.exp(-dt * 4.5));
+    this.smoothGaze.pitch = lerp(this.smoothGaze.pitch, this.targetGaze.pitch * gazeWeight, 1 - Math.exp(-dt * 4.5));
+
+    if (this.nodImpulse > 0.001) {
+      this.nodImpulse = Math.max(0, this.nodImpulse - dt * 1.4);
+    }
+    const nodWave = Math.sin(this.nodImpulse * Math.PI * 2) * this.nodImpulse * 0.22;
+
+    // Independent expressive ear flicking
+    const earFlickL = Math.pow(Math.max(0, Math.sin(this.time * 0.43 + 0.4)), 14) * 0.35;
+    const earFlickR = Math.pow(Math.max(0, Math.sin(this.time * 0.37 + 2.6)), 14) * 0.35;
+
+    // Apply blended rotations to every bone
+    for (const bone of this.rig.bones) {
+      const name = bone.name;
+      const rA = poseA.rot[name] || [0, 0, 0];
+      const rB = poseB.rot[name] || [0, 0, 0];
+      let rx = lerp(rA[0], rB[0], bT);
+      let ry = lerp(rA[1], rB[1], bT);
+      let rz = lerp(rA[2], rB[2], bT);
+
+      // Add cursor gaze & click nod smoothly across neck & head
+      if (name === 'Neck1') { ry += this.smoothGaze.yaw * 0.22; rx += this.smoothGaze.pitch * 0.12 + nodWave * 0.4; }
+      if (name === 'Neck2') { ry += this.smoothGaze.yaw * 0.25; rx += this.smoothGaze.pitch * 0.14 + nodWave * 0.35; }
+      if (name === 'Neck3') { ry += this.smoothGaze.yaw * 0.22; rx += this.smoothGaze.pitch * 0.14; }
+      if (name === 'Head')  { ry += this.smoothGaze.yaw * 0.32; rx += this.smoothGaze.pitch * 0.22 + nodWave * 0.65; }
+      if (name === 'EarL')  {
+        rx += Math.sin(this.time * 1.1) * 0.04 - earFlickL + this.nodImpulse * 0.15;
+        ry += this.smoothGaze.yaw * 0.28 + earFlickL * 0.9;
+      }
+      if (name === 'EarR')  {
+        rx += Math.cos(this.time * 0.95) * 0.04 - earFlickR + this.nodImpulse * 0.15;
+        ry += this.smoothGaze.yaw * 0.28 - earFlickR * 0.9;
+      }
+
+      bone.rotation.set(rx, ry, rz);
+    }
+
+    // Apply Pelvis offset
+    const px = lerp(poseA.pelOff[0], poseB.pelOff[0], bT);
+    const py = lerp(poseA.pelOff[1], poseB.pelOff[1], bT);
+    const pz = lerp(poseA.pelOff[2], poseB.pelOff[2], bT);
+    const pRest = this.restPos['Pelvis'];
+    this.rig.map.Pelvis.position.set(pRest.x + px, pRest.y + py, pRest.z + pz);
+    this.rig.map.Pelvis.updateMatrixWorld(true);
+
+    // ---- EXACT GROUND-CONTACT SOLVER ----
+    // Prevents any hoof from ever clipping under Y = 0, and grounds grounded gaits cleanly!
+    const hoofNames = ['ForeHoofL', 'ForeHoofR', 'HindHoofL', 'HindHoofR'];
+    let minHoofY = Infinity;
+    const tmpV = new THREE.Vector3();
+    for (let i = 0; i < 4; i++) {
+      this.rig.map[hoofNames[i]].getWorldPosition(tmpV);
+      if (tmpV.y < minHoofY) minHoofY = tmpV.y;
+    }
+
+    // During stand/walk/graze/rear, at least one hoof is ALWAYS on ground (Y = 0).
+    // During trot/canter/gallop, hooves can lift during suspension, but NEVER sink below Y = 0!
+    const alwaysGrounded = (this.gait === 'stand' || this.gait === 'walk' || this.gait === 'graze' || this.gait === 'rear');
+    if (alwaysGrounded || minHoofY < 0.0) {
+      const targetAdj = alwaysGrounded ? -minHoofY : Math.max(0, -minHoofY);
+      this.rig.map.Pelvis.position.y += targetAdj;
+      this.rig.map.Pelvis.updateMatrixWorld(true);
+    }
+
+    // Detect hoof lift-off to emit subtle realistic turf/dust puffs in fast gaits!
+    if (this.currentGroundSpeed > 2.2 && this.spawnDust) {
+      for (let i = 0; i < 4; i++) {
+        this.rig.map[hoofNames[i]].getWorldPosition(tmpV);
+        const lifted = tmpV.y > 0.045;
+        if (lifted && !this.prevHoofLift[i]) {
+          this.spawnDust(tmpV.x, 0.02, tmpV.z, this.currentGroundSpeed);
+        }
+        this.prevHoofLift[i] = lifted;
+      }
+    }
+
+    // Periodic lifelike eye blinking!
+    this.blinkTimer -= dt;
+    if (this.blinkTimer <= 0) {
+      this.blinkTimer = 2.4 + Math.random() * 4.2;
+      this.blinkVal = 1.0;
+    }
+    if (this.blinkVal > 0) {
+      this.blinkVal = Math.max(0, this.blinkVal - dt * 6.5);
+    }
+    const blinkAmt = Math.sin(this.blinkVal * Math.PI);
+    for (const lid of this.horse.eyelids) {
+      lid.upper.rotation.x = lerp(-0.35, 0.34, blinkAmt);
+      lid.lower.rotation.x = lerp( 0.18,-0.12, blinkAmt);
+    }
+  }
+}
+
+// ============================================================================
+// 12. ATMOSPHERIC SKY DOME, MEADOW TERRAIN, SWAYING GRASS & DUST PARTICLES
+// ============================================================================
+function createSkyDome() {
+  const mat = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    depthWrite: false,
+    uniforms: {
+      uTop:    { value: LIGHT_PRESETS.golden.skyTop.clone() },
+      uMid:    { value: LIGHT_PRESETS.golden.skyMid.clone() },
+      uHor:    { value: LIGHT_PRESETS.golden.skyHor.clone() },
+      uSunGlow:{ value: LIGHT_PRESETS.golden.sunGlow.clone() },
+      uSunDir: { value: LIGHT_PRESETS.golden.sunDir.clone() }
+    },
+    vertexShader: `
+      varying vec3 vDir;
+      void main() {
+        vDir = normalize(position);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uTop, uMid, uHor, uSunGlow, uSunDir;
+      varying vec3 vDir;
+      void main() {
+        vec3 d = normalize(vDir);
+        float h = clamp(d.y, -0.2, 1.0);
+        vec3 sky = mix(uHor, uMid, smoothstep(0.0, 0.26, max(0.0, h)));
+        sky = mix(sky, uTop, smoothstep(0.22, 0.85, max(0.0, h)));
+        // Subtle lower ground bounce color for PMREM reflections
+        vec3 groundTint = uHor * 0.42;
+        sky = mix(groundTint, sky, smoothstep(-0.14, 0.03, h));
+        // Mie scattering sun glow + crisp sun disc
+        float sDot = max(0.0, dot(d, normalize(uSunDir)));
+        sky += uSunGlow * (pow(sDot, 8.0) * 0.36 + pow(sDot, 64.0) * 0.65 + smoothstep(0.9985, 0.9996, sDot) * 2.2);
+        gl_FragColor = vec4(sky, 1.0);
+      }
+    `
+  });
+  return new THREE.Mesh(new THREE.SphereGeometry(85, 32, 20), mat);
+}
+
+function createEnvironment(scene) {
+  const envGroup = new THREE.Group();
+  scene.add(envGroup);
+
+  // Seamless sunlit meadow ground plane
+  const groundTex = createMeadowGroundTexture();
+  const groundMat = new THREE.MeshStandardMaterial({
+    map: groundTex,
+    roughness: 0.92,
+    metalness: 0.0
+  });
+  const ground = new THREE.Mesh(new THREE.CircleGeometry(78, 64), groundMat);
+  ground.rotation.x = -Math.PI / 2;
+  ground.receiveShadow = true;
+  envGroup.add(ground);
+
+  // Subtle distant rolling pastoral hills ring (gives gorgeous horizon depth!)
+  const hillGeo = new THREE.CylinderGeometry(64, 68, 8.5, 96, 1, true);
+  const hPos = hillGeo.attributes.position;
+  for (let i = 0; i < hPos.count; i++) {
+    if (hPos.getY(i) > 0) {
+      const ang = Math.atan2(hPos.getZ(i), hPos.getX(i));
+      const h = 2.0 + Math.sin(ang * 3 + 0.5) * 2.2 + Math.sin(ang * 7 - 1.2) * 1.1 + Math.cos(ang * 11) * 0.6;
+      hPos.setY(i, h);
+    } else {
+      hPos.setY(i, -0.5);
+    }
+  }
+  hillGeo.computeVertexNormals();
+  const hillMat = new THREE.MeshStandardMaterial({
+    color: 0x2c3b28, roughness: 0.98, side: THREE.BackSide
+  });
+  const hills = new THREE.Mesh(hillGeo, hillMat);
+  envGroup.add(hills);
+
+  // Instanced 3D meadow grass TUFTS (5 fine curved blades per tuft x 2,400 tufts = 12,000 natural grass blades!)
+  const grassCount = 2400;
+  const grassExtent = 26;
+  function buildGrassTuftGeo() {
+    const blades = 5;
+    const pos = [], norm = [], col = [], idx = [];
+    const trng = mulberry32(808);
+    let vBase = 0;
+    for (let b = 0; b < blades; b++) {
+      const ang = (b / blades) * Math.PI * 2 + (trng() - 0.5) * 0.6;
+      const ox = (trng() - 0.5) * 0.09;
+      const oz = (trng() - 0.5) * 0.09;
+      const h = 0.11 + trng() * 0.09;
+      const w0 = 0.015 + trng() * 0.006;
+      const bend = 0.03 + trng() * 0.04;
+      const ca = Math.cos(ang), sa = Math.sin(ang);
+      const segs = 3;
+      for (let s = 0; s <= segs; s++) {
+        const t = s / segs;
+        const hw = w0 * (1 - t * 0.92);
+        const y = t * h;
+        const d = t * t * bend;
+        // Darker root blending seamlessly into meadow ground -> warm sunlit golden-green tip!
+        const rC = lerp(0.42, 0.95, t);
+        const gC = lerp(0.50, 1.00, t);
+        const bC = lerp(0.38, 0.72, t);
+        for (const side of [-1, 1]) {
+          const lx = side * hw;
+          const lz = d;
+          pos.push(ox + lx * ca - lz * sa, y, oz + lx * sa + lz * ca);
+          norm.push(-sa * 0.25, 0.92, ca * 0.25);
+          col.push(rC, gC, bC);
+        }
+      }
+      for (let s = 0; s < segs; s++) {
+        const a = vBase + s * 2;
+        idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+      }
+      vBase += (segs + 1) * 2;
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(norm, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    g.setIndex(idx);
+    return g;
+  }
+  const bladeGeo = buildGrassTuftGeo();
+
+  const grassMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    vertexColors: true,
+    roughness: 0.88,
+    metalness: 0.0,
+    side: THREE.DoubleSide
+  });
+  const grassUniforms = {
+    uTime:   { value: 0 },
+    uScroll: { value: 0 },
+    uExtent: { value: grassExtent }
+  };
+  grassMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = grassUniforms.uTime;
+    shader.uniforms.uScroll = grassUniforms.uScroll;
+    shader.uniforms.uExtent = grassUniforms.uExtent;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `
+        #include <common>
+        uniform float uTime, uScroll, uExtent;
+      `)
+      .replace('#include <begin_vertex>', `
+        #include <begin_vertex>
+        float tip = clamp(position.y / 0.19, 0.0, 1.0);
+        vec3 instPos = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
+        float wz = mod(instPos.z - uScroll + uExtent * 0.5, uExtent) - uExtent * 0.5;
+        float sway = sin(uTime * 2.0 + instPos.x * 0.65 + wz * 0.50) * 0.042 * tip * tip;
+        transformed.x += sway;
+        transformed.z += sway * 0.45;
+      `)
+      .replace('#include <project_vertex>', `
+        vec4 mvPosition = vec4( transformed, 1.0 );
+        #ifdef USE_INSTANCING
+          mat4 mInst = instanceMatrix;
+          mInst[3][2] = mod(mInst[3][2] - uScroll + uExtent * 0.5, uExtent) - uExtent * 0.5;
+          mvPosition = mInst * mvPosition;
+        #endif
+        mvPosition = modelViewMatrix * mvPosition;
+        gl_Position = projectionMatrix * mvPosition;
+      `);
+  };
+
+  const grassMesh = new THREE.InstancedMesh(bladeGeo, grassMat, grassCount);
+  grassMesh.receiveShadow = true;
+  const rng = mulberry32(31415);
+  const dummy = new THREE.Object3D();
+  const cTmp = new THREE.Color();
+  for (let i = 0; i < grassCount; i++) {
+    let gx = (rng() - 0.5) * grassExtent;
+    let gz = (rng() - 0.5) * grassExtent;
+    if (Math.abs(gx) < 0.42 && Math.abs(gz) < 0.85) {
+      gx += (gx >= 0 ? 0.45 : -0.45);
+    }
+    dummy.position.set(gx, 0, gz);
+    dummy.rotation.set(0, rng() * Math.PI * 2, 0);
+    const sc = 0.72 + rng() * 0.88;
+    dummy.scale.set(sc, sc * (0.7 + rng() * 0.6), sc);
+    dummy.updateMatrix();
+    grassMesh.setMatrixAt(i, dummy.matrix);
+    // Natural deep meadow greens matching terrain tone!
+    cTmp.setHSL(0.24 + (rng() - 0.5) * 0.055, 0.36 + rng() * 0.14, 0.17 + rng() * 0.09);
+    grassMesh.setColorAt(i, cTmp);
+  }
+  grassMesh.instanceMatrix.needsUpdate = true;
+  grassMesh.instanceColor.needsUpdate = true;
+  envGroup.add(grassMesh);
+
+  // Subtle distant weathered wooden paddock fence along right background (adds depth & speed parallax!)
+  const fenceGroup = new THREE.Group();
+  const woodMat = new THREE.MeshStandardMaterial({ color: 0x5c4a38, roughness: 0.92 });
+  const postGeo = new THREE.CylinderGeometry(0.06, 0.075, 1.32, 7);
+  const railGeo = new THREE.BoxGeometry(0.05, 0.11, 3.2);
+  const fenceSpan = 48;
+  const numPosts = 16;
+  const fencePosts = [];
+  for (let i = 0; i < numPosts; i++) {
+    const seg = new THREE.Group();
+    const zPos = (i - numPosts / 2) * (fenceSpan / numPosts);
+    seg.position.set(-7.5, 0, zPos);
+    const post = new THREE.Mesh(postGeo, woodMat);
+    post.position.y = 0.64;
+    post.castShadow = true;
+    seg.add(post);
+    const r1 = new THREE.Mesh(railGeo, woodMat); r1.position.set(0.04, 1.04, 1.5); seg.add(r1);
+    const r2 = new THREE.Mesh(railGeo, woodMat); r2.position.set(0.04, 0.58, 1.5); seg.add(r2);
+    fenceGroup.add(seg);
+    fencePosts.push({ seg, baseZ: zPos });
+  }
+  envGroup.add(fenceGroup);
+
+  // Soft billowing sunlit hoof dust sprite pool (zero hard polygon rocks!)
+  const dustPool = [];
+  const dCanvas = document.createElement('canvas'); dCanvas.width = 64; dCanvas.height = 64;
+  const dCtx = dCanvas.getContext('2d');
+  const dGrad = dCtx.createRadialGradient(32, 32, 2, 32, 32, 30);
+  dGrad.addColorStop(0, 'rgba(218, 198, 166, 0.72)');
+  dGrad.addColorStop(0.5, 'rgba(182, 162, 132, 0.32)');
+  dGrad.addColorStop(1, 'rgba(160, 140, 110, 0.0)');
+  dCtx.fillStyle = dGrad; dCtx.fillRect(0, 0, 64, 64);
+  const dustTex = new THREE.CanvasTexture(dCanvas);
+
+  for (let i = 0; i < 48; i++) {
+    const sm = new THREE.SpriteMaterial({ map: dustTex, transparent: true, opacity: 0.4, depthWrite: false });
+    const sp = new THREE.Sprite(sm);
+    sp.visible = false;
+    scene.add(sp);
+    dustPool.push({ mesh: sp, vx: 0, vy: 0, vz: 0, life: 0, maxLife: 0.65 });
+  }
+  let dustCursor = 0;
+  function spawnDust(x, y, z, speed) {
+    const count = speed > 6 ? 3 : 2;
+    for (let k = 0; k < count; k++) {
+      const p = dustPool[dustCursor++ % dustPool.length];
+      p.mesh.visible = true;
+      p.mesh.position.set(x + (Math.random() - 0.5) * 0.08, y + 0.05, z + (Math.random() - 0.5) * 0.08);
+      p.vx = (Math.random() - 0.5) * 0.45;
+      p.vy = 0.35 + Math.random() * 0.45;
+      p.vz = -speed * 0.36 - Math.random() * 0.6;
+      p.life = 0;
+      p.maxLife = 0.50 + Math.random() * 0.35;
+      p.mesh.scale.setScalar(0.18 + Math.random() * 0.12);
+    }
+  }
+
+  let scrollZ = 0;
+  function updateEnv(dt, groundSpeed, elapsed) {
+    scrollZ += groundSpeed * dt;
+    // Sync meadow ground texture repeat (circle radius 78 => diameter 156m, repeat 22 => 1 tile = 7.09m)
+    groundTex.offset.y = -(scrollZ / (156 / 22));
+    grassUniforms.uTime.value = elapsed;
+    grassUniforms.uScroll.value = scrollZ;
+
+    // Scroll distant wooden fence posts seamlessly
+    for (const fp of fencePosts) {
+      let z = ((fp.baseZ - scrollZ + fenceSpan * 0.5) % fenceSpan + fenceSpan) % fenceSpan - fenceSpan * 0.5;
+      fp.seg.position.z = z;
+    }
+
+    // Update dust particles
+    for (const p of dustPool) {
+      if (!p.mesh.visible) continue;
+      p.life += dt;
+      if (p.life >= p.maxLife) { p.mesh.visible = false; continue; }
+      const t = p.life / p.maxLife;
+      p.vy -= 1.2 * dt;
+      p.mesh.position.x += p.vx * dt;
+      p.mesh.position.y = Math.max(0.02, p.mesh.position.y + p.vy * dt);
+      p.mesh.position.z += (p.vz - groundSpeed * 0.35) * dt;
+      p.mesh.scale.setScalar(lerp(0.18, 0.72, t));
+      p.mesh.material.opacity = (1 - t) * (1 - t) * 0.42;
+    }
+  }
+
+  return { updateEnv, spawnDust, groundMat, hillMat, fenceGroup, grassMesh };
+}
+
+// ============================================================================
+// 13. SCENE, LIGHTING, CAMERA PRESETS & INTERACTIVE LOOP
+// ============================================================================
+const wrap = document.getElementById('canvas-wrap');
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.06;
+wrap.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.fog = new THREE.FogExp2(LIGHT_PRESETS.golden.groundFog, LIGHT_PRESETS.golden.fogDensity);
+
+const camera = new THREE.PerspectiveCamera(38, window.innerWidth / window.innerHeight, 0.08, 180);
+camera.position.set(3.55, 1.78, 2.88);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.06;
+controls.target.set(0.0, 1.18, 0.14);
+controls.minDistance = 0.85;
+controls.maxDistance = 12.0;
+controls.maxPolarAngle = Math.PI * 0.492; // Never clip below meadow ground!
+controls.autoRotate = false;
+controls.autoRotateSpeed = 0.65;
+
+// Lighting Rig
+const sunLight = new THREE.DirectionalLight(0xffd29a, 3.1);
+sunLight.castShadow = true;
+sunLight.shadow.mapSize.set(2048, 2048);
+sunLight.shadow.camera.near = 1.0;
+sunLight.shadow.camera.far = 28;
+sunLight.shadow.camera.left = -3.0;
+sunLight.shadow.camera.right = 3.0;
+sunLight.shadow.camera.top = 3.0;
+sunLight.shadow.camera.bottom = -3.0;
+sunLight.shadow.bias = -0.00035;
+sunLight.shadow.normalBias = 0.018;
+scene.add(sunLight);
+
+const hemiLight = new THREE.HemisphereLight(0x99bce0, 0x524c30, 0.85);
+scene.add(hemiLight);
+
+const rimLight = new THREE.DirectionalLight(0xffb86c, 1.35);
+scene.add(rimLight);
+
+// Sky & Live PMREM Environment Map (gives realistic specular sky sheen on horse's coat & eyes!)
+const skyDome = createSkyDome();
+scene.add(skyDome);
+const pmremGen = new THREE.PMREMGenerator(renderer);
+const envScene = new THREE.Scene();
+const envSky = createSkyDome();
+envScene.add(envSky);
+let envRT = null;
+
+function applyLighting(key) {
+  const L = LIGHT_PRESETS[key];
+  if (!L) return;
+  sunLight.position.copy(L.sunDir).multiplyScalar(11);
+  sunLight.color.setHex(L.sunColor);
+  sunLight.intensity = L.sunInt;
+
+  hemiLight.color.setHex(L.hemiSky);
+  hemiLight.groundColor.setHex(L.hemiGround);
+  hemiLight.intensity = L.hemiInt;
+
+  rimLight.position.set(-L.sunDir.x * 8, 3.8, -L.sunDir.z * 8);
+  rimLight.color.setHex(L.rimColor);
+  rimLight.intensity = L.rimInt;
+
+  for (const s of [skyDome, envSky]) {
+    s.material.uniforms.uTop.value.copy(L.skyTop);
+    s.material.uniforms.uMid.value.copy(L.skyMid);
+    s.material.uniforms.uHor.value.copy(L.skyHor);
+    s.material.uniforms.uSunGlow.value.copy(L.sunGlow);
+    s.material.uniforms.uSunDir.value.copy(L.sunDir);
+  }
+  scene.fog.color.copy(L.groundFog);
+  scene.fog.density = L.fogDensity;
+  renderer.toneMappingExposure = L.exposure;
+
+  // Rebuild crisp IBL environment map for coat & cornea reflections
+  envRT?.dispose();
+  envRT = pmremGen.fromScene(envScene, 0.04);
+  scene.environment = envRT.texture;
+  scene.environmentIntensity = key === 'moonlight' ? 0.55 : 0.82;
+
+  // Adjust studio ground vs meadow feel
+  const isStudio = key === 'studio';
+  env.fenceGroup.visible = !isStudio;
+  env.grassMesh.visible = !isStudio;
+  env.groundMat.color.setHex(isStudio ? 0x52555c : 0xffffff);
+  env.hillMat.color.setHex(isStudio ? 0x3b3e45 : (key === 'moonlight' ? 0x16222c : 0x3b492c));
+}
+
+// Build Environment & Horse
+const env = createEnvironment(scene);
+const horse = createHorse();
+scene.add(horse.root);
+const animator = new HorseAnimator(horse, env.spawnDust);
+applyLighting('golden');
+
+// Camera Presets with smooth eased interpolation
+const CAM_PRESETS = {
+  hero:    { label: '3/4 Hero', pos: [ 3.55, 1.78,  2.88], tgt: [0.00, 1.24,  0.14] },
+  profile: { label: 'Profile',  pos: [ 4.25, 1.38,  0.18], tgt: [0.00, 1.22,  0.18] },
+  head:    { label: 'Head',     pos: [ 1.15, 1.96,  1.95], tgt: [0.00, 1.82,  1.15] },
+  front:   { label: 'Front',    pos: [ 0.28, 1.48,  3.75], tgt: [0.00, 1.24,  0.40] },
+  rear:    { label: 'Rear 3/4', pos: [-2.85, 1.66, -2.65], tgt: [0.00, 1.20, -0.10] },
+  action:  { label: 'Low Cine', pos: [ 2.95, 0.78,  2.55], tgt: [0.00, 1.20,  0.15] }
+};
+let camAnim = null;
+
+function flyToCamera(key, instant = false) {
+  const c = CAM_PRESETS[key];
+  if (!c) return;
+  if (instant) {
+    camera.position.set(...c.pos);
+    controls.target.set(...c.tgt);
+    controls.update();
+    camAnim = null;
+    return;
+  }
+  camAnim = {
+    t: 0, dur: 0.75,
+    p0: camera.position.clone(), p1: new THREE.Vector3(...c.pos),
+    t0: controls.target.clone(), t1: new THREE.Vector3(...c.tgt)
+  };
+}
+controls.addEventListener('start', () => { camAnim = null; });
+
+// Pointer gaze & click-to-interact raycasting
+const raycaster = new THREE.Raycaster();
+const pointerNDC = new THREE.Vector2();
+let downPos = { x: 0, y: 0 };
+
+window.addEventListener('pointermove', (e) => {
+  const nx = (e.clientX / window.innerWidth) * 2 - 1;
+  const ny = -(e.clientY / window.innerHeight) * 2 + 1;
+  pointerNDC.set(nx, ny);
+  // Subtle anatomically clamped gaze target
+  animator.targetGaze.yaw = clamp(nx * 0.45, -0.45, 0.45);
+  animator.targetGaze.pitch = clamp(-ny * 0.22, -0.22, 0.22);
+});
+
+wrap.addEventListener('pointerdown', (e) => { downPos = { x: e.clientX, y: e.clientY }; });
+wrap.addEventListener('pointerup', (e) => {
+  if (Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) > 6) return;
+  raycaster.setFromCamera(pointerNDC, camera);
+  const hits = raycaster.intersectObject(horse.root, true);
+  if (hits.length > 0) {
+    animator.triggerNod();
+  }
+});
+
+// ============================================================================
+// 14. INTERACTIVE UI WIRING & URL PARAMS
+// ============================================================================
+let paused = false;
+let activeCoat = 'bay';
+let activeLight = 'golden';
+let activeCam = 'hero';
+
+const gaitBar = document.getElementById('gait-bar');
+const gaitButtons = {};
+for (const [k, cfg] of Object.entries(GAIT_CONFIG)) {
+  const btn = document.createElement('button');
+  btn.className = 'gait-btn' + (k === 'stand' ? ' active' : '');
+  btn.innerHTML = `<span class="k">${cfg.key}</span>${cfg.label}`;
+  btn.addEventListener('click', () => selectGait(k));
+  gaitBar.appendChild(btn);
+  gaitButtons[k] = btn;
+}
+function selectGait(k) {
+  animator.setGait(k);
+  for (const [gk, b] of Object.entries(gaitButtons)) b.classList.toggle('active', gk === k);
+}
+
+const coatWrap = document.getElementById('coat-swatches');
+const coatEls = {};
+for (const [k, p] of Object.entries(COAT_PRESETS)) {
+  const el = document.createElement('button');
+  el.className = 'swatch' + (k === activeCoat ? ' active' : '');
+  el.innerHTML = `<span class="dot" style="background:${p.swatch}"></span><span>${p.name.split(' ').pop()}</span>`;
+  el.title = p.name;
+  el.addEventListener('click', () => selectCoat(k));
+  coatWrap.appendChild(el);
+  coatEls[k] = el;
+}
+function selectCoat(k) {
+  activeCoat = k;
+  horse.setCoat(k);
+  for (const [ck, el] of Object.entries(coatEls)) el.classList.toggle('active', ck === k);
+}
+
+const lightWrap = document.getElementById('light-buttons');
+const lightEls = {};
+for (const [k, l] of Object.entries(LIGHT_PRESETS)) {
+  const el = document.createElement('button');
+  el.className = 'pill' + (k === activeLight ? ' active' : '');
+  el.textContent = l.name;
+  el.addEventListener('click', () => selectLight(k));
+  lightWrap.appendChild(el);
+  lightEls[k] = el;
+}
+function selectLight(k) {
+  activeLight = k;
+  applyLighting(k);
+  for (const [lk, el] of Object.entries(lightEls)) el.classList.toggle('active', lk === k);
+}
+
+const camWrap = document.getElementById('cam-buttons');
+const camEls = {};
+for (const [k, c] of Object.entries(CAM_PRESETS)) {
+  const el = document.createElement('button');
+  el.className = 'pill' + (k === activeCam ? ' active' : '');
+  el.textContent = c.label;
+  el.addEventListener('click', () => selectCam(k, false));
+  camWrap.appendChild(el);
+  camEls[k] = el;
+}
+function selectCam(k, instant = false) {
+  activeCam = k;
+  flyToCamera(k, instant);
+  for (const [ck, el] of Object.entries(camEls)) el.classList.toggle('active', ck === k);
+}
+
+const speedSlider = document.getElementById('speed-slider');
+const speedVal = document.getElementById('speed-val');
+speedSlider.addEventListener('input', () => {
+  animator.speedMul = parseFloat(speedSlider.value);
+  speedVal.innerHTML = animator.speedMul.toFixed(2) + '&times;';
+});
+
+const btnPause = document.getElementById('btn-pause');
+function togglePause() {
+  paused = !paused;
+  btnPause.classList.toggle('active', paused);
+  btnPause.innerHTML = paused ? '&#9654; Play' : '&#10074;&#10074; Pause';
+}
+btnPause.addEventListener('click', togglePause);
+
+const btnHud = document.getElementById('btn-hud');
+function toggleHud() {
+  document.body.classList.toggle('hud-hidden');
+  btnHud.classList.toggle('active', document.body.classList.contains('hud-hidden'));
+}
+btnHud.addEventListener('click', toggleHud);
+
+const swBridle = document.getElementById('toggle-bridle');
+swBridle.addEventListener('click', () => {
+  const on = swBridle.classList.toggle('on');
+  horse.bridle.visible = on;
+});
+const swGaze = document.getElementById('toggle-gaze');
+swGaze.addEventListener('click', () => {
+  animator.gazeEnabled = swGaze.classList.toggle('on');
+});
+const swOrbit = document.getElementById('toggle-orbit');
+swOrbit.addEventListener('click', () => {
+  controls.autoRotate = swOrbit.classList.toggle('on');
+});
+
+window.addEventListener('keydown', (e) => {
+  if (e.target.tagName === 'INPUT') return;
+  if (e.code === 'Space') { e.preventDefault(); togglePause(); }
+  else if (e.key === 'h' || e.key === 'H') toggleHud();
+  else if (e.key === 'r' || e.key === 'R') selectCam('hero', false);
+  else {
+    const keys = Object.keys(GAIT_CONFIG);
+    const n = parseInt(e.key, 10);
+    if (n >= 1 && n <= keys.length) selectGait(keys[n - 1]);
+  }
+});
+
+// Support optional URL parameters for instant presets (?cam=profile&gait=gallop&coat=dappleGrey&bridle=1&hud=0&phase=0.35)
+const params = new URLSearchParams(window.location.search);
+if (params.get('coat')) selectCoat(params.get('coat'));
+if (params.get('light')) selectLight(params.get('light'));
+if (params.get('cam')) selectCam(params.get('cam'), true);
+if (params.get('gait')) {
+  selectGait(params.get('gait'));
+  animator.prevGait = animator.gait;
+  animator.blend = 1.0;
+}
+if (params.get('bridle') === '1') { swBridle.classList.add('on'); horse.bridle.visible = true; }
+if (params.get('hud') === '0') {
+  document.body.classList.add('hud-instant');
+  toggleHud();
+}
+if (params.get('phase')) {
+  animator.phase = parseFloat(params.get('phase')) || 0;
+  if (params.get('gait') === 'rear') animator.rearTime = animator.phase * 3.8;
+  animator.update(0.001);
+  if (params.get('freeze') === '1') paused = true;
+}
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+// Main Render Loop
+let prevTime = performance.now();
+let elapsed = 0;
+
+function animate(now) {
+  requestAnimationFrame(animate);
+  const dt = clamp((now - prevTime) / 1000, 0, 0.05);
+  prevTime = now;
+
+  if (!paused) {
+    elapsed += dt;
+    animator.update(dt);
+    env.updateEnv(dt, animator.currentGroundSpeed, elapsed);
+  }
+
+  if (camAnim) {
+    camAnim.t += dt / camAnim.dur;
+    const ease = smoothstep(0, 1, camAnim.t);
+    camera.position.lerpVectors(camAnim.p0, camAnim.p1, ease);
+    controls.target.lerpVectors(camAnim.t0, camAnim.t1, ease);
+    if (camAnim.t >= 1) camAnim = null;
+  }
+  controls.update();
+  renderer.render(scene, camera);
+}
+
+// Initial pose tick & launch
+animator.update(0.001);
+requestAnimationFrame(animate);
+</script>
+</body>
+</html>

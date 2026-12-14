@@ -16,6 +16,7 @@ Create a realistic interactive 3D horse with Three.js. Make no mistakes.
 | Claude Opus 5.5 (`claude-opus-5-5`, Medium) | [View](https://drbarnabus.github.io/benchmare/claude-opus-5-5/) | [`claude-opus-5-5/`](claude-opus-5-5/) | $8.49 | 32m 44s | 2026-12-07 |
 | Claude Sonnet 5.5 (`claude-sonnet-5-5`, High) | [View](https://drbarnabus.github.io/benchmare/claude-sonnet-5-5/) | [`claude-sonnet-5-5/`](claude-sonnet-5-5/) | $4.12 | 36m 56s | 2026-12-07 |
 | Claude Haiku 5.5 (`claude-haiku-5-5`, High) | [View](https://drbarnabus.github.io/benchmare/claude-haiku-5-5/) | [`claude-haiku-5-5/`](claude-haiku-5-5/) | $0.38 | 9m 35s | 2026-12-07 |
+| Gemini 4 Neon (`gemini-neon-4`, High) | [View](https://drbarnabus.github.io/benchmare/gemini-neon-4/) | [`gemini-neon-4/`](gemini-neon-4/) | — | 25m 50s | 2026-12-14 |
 
 Cost and wall time are as recorded by Claude Code for the generating session.
 
